@@ -201,6 +201,38 @@ int main(int argc, char **argv)
     expect("page", 1);
     step(1500);
     shot("fx");
+    /* FX again: each effect in turn, K1 its type; then back to PLAY */
+    tap(B_FX);
+    expect("page", 10);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("chotype", 1);
+    step(1500);
+    shot("chorus");
+    tap(B_FX);
+    expect("page", 11);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("dlytype", 1);
+    enc[EN_K3] = -1;
+    step(60);
+    CHECK(set.p.sound[set.p.preset].dly_time == 2, "delay time %d", set.p.sound[set.p.preset].dly_time);
+    step(1500);
+    shot("delay");
+    tap(B_FX);
+    expect("page", 12);
+    enc[EN_K1] = 4;
+    step(60);
+    expect("revtype", 1);                 /* (one a turn, however far) */
+    step(1500);
+    shot("reverb");
+    tap(B_FX);
+    expect("page", 13);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("basstype", 1);
+    step(1500);
+    shot("bass");
     tap(B_FX);
     expect("page", 0);
     tap(B_FX);
@@ -355,13 +387,33 @@ int main(int argc, char **argv)
     expect("hold", 1);
     expect("key", 0);
     expect("midich", 1);
-    /* a 0.2 save (shorter): loads, the new settings as new */
-    store_len = SET_SIZE_02;
-    memset(&set, 0, sizeof set);
-    app_init();
-    expect("octave", 1);
-    expect("click", 0);
-    expect("midich", 0);
+    /* a 0.3 save (8 sounds of 20 bytes, then click and channel): its settings and sounds, the rest as new */
+    {
+        settings_1_t o;
+        memset(&o, 0, sizeof o);
+        o.magic = SET_MAGIC_1;
+        memcpy(o.head, &set.p, 16);
+        o.head[4] = (uint8_t)-1;          /* octave -1 */
+        memcpy(o.sound[1], &FL_FACTORY[1], 17);
+        o.sound[1][6] = 99;               /* E.PIANO's attack, edited */
+        o.click = 33;
+        o.midi_ch = 4;
+        memcpy(store, &o, sizeof o);
+        store_len = (int)sizeof o;
+        memset(&set, 0, sizeof set);
+        app_init();
+        expect("octave", -1);
+        expect("click", 33);
+        expect("midich", 4);
+        CHECK(set.p.sound[1].attack == 99, "0.3 sound not kept (%d)", set.p.sound[1].attack);
+        CHECK(set.p.sound[1].cho_type == FL_FACTORY[1].cho_type && set.p.sound[12].level == FL_FACTORY[12].level,
+              "0.3 save: the new parts not as new");
+        store_len = SET1_SIZE_02;          /* 0.1 / 0.2: no click */
+        memset(&set, 0, sizeof set);
+        app_init();
+        expect("octave", -1);
+        expect("click", 0);
+    }
     printf("screen strips drawn: %u, last said: %s\n", draws, said);
     printf(fails ? "%d FAILED\n" : "app checks passed\n", fails);
     return fails != 0;

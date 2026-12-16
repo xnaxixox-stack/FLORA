@@ -26,6 +26,29 @@ tap FX
 wait 60
 expect page 1
 shot fx.png
+# FX again: chorus, delay, reverb, bass, then PLAY; K1 the type
+tap FX
+wait 60
+expect page 10
+turn K1 1
+wait 60
+expect chotype 1
+shot chorus.png
+tap FX
+wait 60
+expect page 11
+turn K1 1
+wait 60
+expect dlytype 1
+shot delay.png
+tap FX
+wait 60
+expect page 12
+shot reverb.png
+tap FX
+wait 60
+expect page 13
+shot bass.png
 tap FX
 wait 30
 expect page 0

@@ -31,7 +31,13 @@ enum { FL_PERF_CHORD, FL_PERF_STRUM, FL_PERF_UP, FL_PERF_DOWN, FL_PERF_UPDOWN, F
        FL_NPERF };
 enum { FL_VOICING_CLOSE, FL_VOICING_OPEN, FL_VOICING_DROP2, FL_VOICING_SPREAD, FL_NVOICING };
 enum { FL_ENG_VA, FL_ENG_FM, FL_ENG_REED, FL_ENG_ORGAN };
-enum { FL_NPRESETS = 8 };
+enum { FL_NPRESETS = 24 };
+/* the effects' types (fl_sound_t cho_type, dly_type, rev_type) and the bass's (fl_params_t bass_type) */
+enum { FL_CHO_CLASSIC, FL_CHO_ENSEMBLE, FL_CHO_FLANGER, FL_CHO_ROTARY, FL_NCHO };
+enum { FL_DLY_PINGPONG, FL_DLY_TAPE, FL_DLY_LOFI, FL_DLY_HIFI, FL_DLY_REVERSE, FL_NDLY };
+enum { FL_REV_HALL, FL_REV_ROOM, FL_REV_PLATE, FL_REV_CLOUD, FL_REV_SHIMMER, FL_NREV };
+enum { FL_BASS_ROUND, FL_BASS_SUB, FL_BASS_SAW, FL_BASS_SQUARE, FL_BASS_FM, FL_BASS_PLUCK, FL_NBASS };
+enum { FL_NDLY_TIME = 8 };
 
 /* one sound: every value 0..127 unless said otherwise, so the UI edits them all the same way */
 typedef struct {
@@ -47,8 +53,18 @@ typedef struct {
     uint8_t lfo_rate;
     uint8_t chorus, delay, reverb;
     uint8_t level;
-    uint8_t rsv[3];
-} fl_sound_t;
+    /* the effects (0.4): 64 is how 0.3 sounded */
+    uint8_t cho_type;     /* FL_CHO_* */
+    uint8_t cho_rate;     /* 0.05 .. 6.4 Hz */
+    uint8_t cho_depth;
+    uint8_t dly_type;     /* FL_DLY_* */
+    uint8_t dly_time;     /* 0 .. FL_NDLY_TIME-1: 1/16 .. 1/2 (FL_DLY_TIME_NAME) */
+    uint8_t dly_fb;       /* feedback */
+    uint8_t rev_type;     /* FL_REV_* */
+    uint8_t rev_size;     /* the decay */
+    uint8_t rev_tone;     /* dark .. bright */
+    uint8_t rsv[6];
+} fl_sound_t;              /* 32 bytes */
 
 typedef struct {
     uint8_t preset;       /* 0 .. FL_NPRESETS-1 */
@@ -67,11 +83,12 @@ typedef struct {
     uint8_t gate;         /* arp / pattern note length: 0 auto, 1..127 short .. long */
     uint8_t swing;        /* 0..127: the off steps of an arp / pattern later */
     uint8_t loop_len;     /* the looper's length: 0 free (rounded to beats), 1..4 = 1, 2, 4, 8 bars */
-    fl_sound_t sound[FL_NPRESETS];
-    /* added in 0.3 (older saves end before here: zeros) */
     uint8_t click;        /* metronome level, 0 off */
-    uint8_t midi_ch;      /* MIDI out channel, 0..15 */
-    uint8_t rsv2[6];
+    uint8_t midi_ch;      /* MIDI out channel, 0..15 (the bass on the next) */
+    uint8_t bass_type;    /* FL_BASS_* */
+    uint8_t bass_tone;    /* the bass's filter, 64 as 0.3 */
+    uint8_t rsv2[4];
+    fl_sound_t sound[FL_NPRESETS];
 } fl_params_t;
 
 extern fl_params_t fl_params;
@@ -80,6 +97,12 @@ extern const char *const FL_PRESET_NAME[FL_NPRESETS];
 extern const char *const FL_PERF_NAME[FL_NPERF];
 extern const char *const FL_VOICING_NAME[FL_NVOICING];
 extern const char *const FL_LOOP_LEN_NAME[5];
+extern const char *const FL_CHO_NAME[FL_NCHO];
+extern const char *const FL_DLY_NAME[FL_NDLY];
+extern const char *const FL_DLY_TIME_NAME[FL_NDLY_TIME];
+extern const float FL_DLY_TIME_BEATS[FL_NDLY_TIME];
+extern const char *const FL_REV_NAME[FL_NREV];
+extern const char *const FL_BASS_NAME[FL_NBASS];
 extern const uint16_t FL_PATTERNS[8];      /* the rhythm patterns: 16 steps, bit 0 first */
 
 void fl_defaults(fl_params_t *p);        /* the factory settings */

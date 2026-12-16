@@ -52,7 +52,9 @@ a media luz.
 | **GLO** | GLOBAL | MIDI OUT | MIDI CH (los acordes; el bajo sale por el siguiente) | TONE | SPACE |
 | **SAVE** | SAVE | SOUND | | | RESET: girar hasta el final devuelve el sonido a fábrica |
 
-En la página **SAVE**, la lista marca con un punto los sonidos que editaste. **SAVE otra vez guarda todo** (los
+**FX** pulsado otra vez pasa por CHORUS, DELAY, REVERB y BASS (ver **Efectos**).
+
+En la página **SAVE**, la lista (de 8 en 8) marca con un punto los sonidos que editaste. **SAVE otra vez guarda todo** (los
 ajustes y los 8 sonidos) y vuelve a PLAY; HOME sale sin guardar.
 
 Botones directos:
@@ -70,7 +72,7 @@ Botones directos:
 | --- | --- |
 | **SELECT** | Tonalidad: OFF, C … B (atajo; también en KEY) |
 | **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD (atajo). En EDIT: forma de onda / ratio FM |
-| **PRESET** | Sonido (8) |
+| **PRESET** | Sonido (24) |
 | **K1 … K4** | Lo de la página (tabla de arriba) |
 | **MASTER** | Volumen |
 
@@ -78,20 +80,51 @@ Al girar rápido, los encoders avanzan de 4 en 4 (las listas, como MODE o KEY, d
 
 ### Sonidos
 
-| # | Nombre | Motor |
-| --- | --- | --- |
-| 1 | DREAM PAD | Analógico virtual: 2 sierras desafinadas, filtro de 12 dB, ataque lento, mucho chorus y reverb |
-| 2 | E.PIANO | FM de 2 operadores con el "golpe" de la púa, índice que decae con la velocidad |
-| 3 | REED KEYS | Piano de lengüetas: seno saturado con "ladrido" y trémolo |
-| 4 | POLY SYNTH | Sierra y cuadrada con envolvente de filtro |
-| 5 | GLASS | Campana FM (ratio 1:3.5) |
-| 6 | ORGAN | Drawbars aditivos y trémolo |
-| 7 | STRINGS | Ensemble de sierras lento y abierto |
-| 8 | PLUCK | Cuadradas con filtro corto y delay |
+24 sonidos (PRESET). Cada uno trae su propio chorus, delay y reverb con su tipo, que se pueden cambiar (ver
+**Efectos**).
 
-Además de los sonidos: **bajo** independiente (de E1 a D#2, seno y sierra filtrados), **chorus** estéreo,
-**delay** ping-pong de corchea con puntillo sincronizado al tempo y **reverb** (combs y allpass, tipo Freeverb).
-Hasta 10 voces de polifonía más el bajo.
+| # | Nombre | Motor | Efectos |
+| --- | --- | --- | --- |
+| 1 | DREAM PAD | Analógico virtual: 2 sierras desafinadas, filtro de 12 dB, ataque lento | Classic, ping-pong, hall |
+| 2 | E.PIANO | FM de 2 operadores con el "golpe" de la púa | Classic, ping-pong, hall |
+| 3 | REED KEYS | Piano de lengüetas: seno saturado con "ladrido" y trémolo | Classic, ping-pong, hall |
+| 4 | POLY SYNTH | Sierra y cuadrada con envolvente de filtro | Classic, ping-pong, hall |
+| 5 | GLASS | Campana FM (ratio 1:3.5) | Shimmer |
+| 6 | ORGAN | Drawbars aditivos y trémolo | Rotary |
+| 7 | STRINGS | Ensemble de sierras lento y abierto | Ensemble, hall |
+| 8 | PLUCK | Cuadradas con filtro corto | Ping-pong |
+| 9 | SUNSET PAD | Pad de sierras ancho y lento | Ensemble, tape, cloud |
+| 10 | TAPE KEYS | E.piano con vibrato de cinta | Tape, room |
+| 11 | LOFI PIANO | Piano FM apagado | Lofi, room oscuro |
+| 12 | WURLY | Lengüetas con mucho ladrido y trémolo | Hifi, room |
+| 13 | STRING MACH | Máquina de cuerdas de los 70 | Ensemble fuerte, hall |
+| 14 | BRASS | Metales de sintetizador, ataque con filtro | Hall |
+| 15 | CHOIR | Coro de cuadradas con vibrato | Ensemble, plate |
+| 16 | BELLS | Campanas FM largas | Hifi 1/4., shimmer |
+| 17 | MARIMBA | Mazo FM corto | Room |
+| 18 | GOSPEL | Órgano con un drawbar más | Rotary rápido, hall |
+| 19 | CHURCH | Órgano lento | Cloud largo |
+| 20 | DUB STAB | Acorde corto con filtro resonante | Tape 1/4 con mucha realimentación |
+| 21 | REVERSO | Pad con delay al revés | Reverse 1/2, hall |
+| 22 | SHIMMER | Pad brillante | Ensemble, shimmer |
+| 23 | JET PAD | Pad con flanger lento | Flanger |
+| 24 | CHIPTUNE | Cuadrada sin filtro | Lofi 1/8 |
+
+### Efectos
+
+**FX** entra en la mezcla (cuánto de cada efecto). **FX otra vez** recorre los efectos uno por uno:
+CHORUS → DELAY → REVERB → BASS → y vuelve a PLAY. HOME sale en cualquier momento. Los puntos arriba a la derecha
+dicen dónde estás. En cada efecto, **K1 es el tipo** y K2 la cantidad:
+
+| Efecto | K1 TYPE | K2 | K3 | K4 |
+| --- | --- | --- | --- | --- |
+| **CHORUS** | CLASSIC (dos voces), ENSEMBLE (tres, tipo máquina de cuerdas), FLANGER (barrido con realimentación), ROTARY (altavoz giratorio) | MIX | RATE (0.05 a 6.4 Hz) | DEPTH |
+| **DELAY** | PING-PONG (de lado a lado), TAPE (cinta: vaivén y saturación), LOFI (11 kHz y pocos bits), HIFI (limpio), REVERSE (los ecos al revés) | MIX | TIME: 1/16, 1/8T, 1/8, 1/8., 1/4T, 1/4, 1/4., 1/2 (al tempo) | FEEDBACK |
+| **REVERB** | HALL, ROOM (corta), PLATE (brillante y densa), CLOUD (larga y oscura), SHIMMER (la cola sube una octava) | MIX | DECAY | TONE (oscuro a brillante) |
+| **BASS** | ROUND, SUB (seno), SAW (ácido, con resonancia), SQUARE, FM, PLUCK (corto) | LEVEL | PLAY: OFF, ROOT, PULSE | TONE (filtro) |
+
+Los tipos de chorus, delay y reverb son de cada sonido y se guardan con él; el bajo es uno para todos. El bajo va
+de E1 a D#2. Hasta 10 voces de polifonía más el bajo.
 
 ### Pantalla
 

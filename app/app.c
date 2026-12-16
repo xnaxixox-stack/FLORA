@@ -13,7 +13,8 @@
 #include "flora_engine.h"
 #include "fastmath.h"
 
-#define SET_MAGIC 0x464C5231u            /* "FLR1" */
+#define SET_MAGIC 0x464C5232u            /* "FLR2": 0.4, 24 sounds with their effects */
+#define SET_MAGIC_1 0x464C5231u          /* "FLR1": 0.1 .. 0.3, 8 sounds */
 typedef struct {
     uint32_t magic;
     fl_params_t p;
@@ -30,8 +31,10 @@ static const char *const KEY_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "
 static const char *const DIV_NAME[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
 
 /* the knob pages: K1..K4 under each */
-enum { PG_MAIN, PG_FX, PG_ENV, PG_LFO, PG_EDIT, PG_ARP, PG_SEQ, PG_KEY, PG_GLO, PG_SAVE, NPG };
-static const char *const PAGE_NAME[NPG] = {"PLAY", "FX", "ENV", "LFO", "EDIT", "ARP", "SEQ", "KEY", "GLOBAL", "SAVE"};
+enum { PG_MAIN, PG_FX, PG_ENV, PG_LFO, PG_EDIT, PG_ARP, PG_SEQ, PG_KEY, PG_GLO, PG_SAVE, PG_CHO, PG_DLY, PG_REV,
+       PG_BASS, NPG };
+static const char *const PAGE_NAME[NPG] = {"PLAY", "FX", "ENV", "LFO", "EDIT", "ARP", "SEQ", "KEY", "GLOBAL", "SAVE",
+                                           "CHORUS", "DELAY", "REVERB", "BASS"};
 static const char *const KNOB_NAME[NPG][4] = {
     {"TEMPO", "RATE", "TONE", "SPACE"},
     {"CHORUS", "DELAY", "REVERB", "BASS"},
@@ -43,7 +46,16 @@ static const char *const KNOB_NAME[NPG][4] = {
     {"KEY", "VOICING", "BASS", "BASS LVL"},
     {"MIDI OUT", "MIDI CH", "TONE", "SPACE"},
     {"SOUND", "", "", "RESET"},
+    {"TYPE", "MIX", "RATE", "DEPTH"},
+    {"TYPE", "MIX", "TIME", "FEEDBACK"},
+    {"TYPE", "MIX", "DECAY", "TONE"},
+    {"TYPE", "LEVEL", "PLAY", "TONE"},
 };
+/* the effects' types, short, for a dial */
+static const char *const CHO_AB[FL_NCHO] = {"CLAS", "ENS", "FLNG", "ROT"};
+static const char *const DLY_AB[FL_NDLY] = {"PING", "TAPE", "LOFI", "HIFI", "REV"};
+static const char *const REV_AB[FL_NREV] = {"HALL", "ROOM", "PLAT", "CLD", "SHIM"};
+static const char *const BASS_AB[FL_NBASS] = {"RND", "SUB", "SAW", "SQR", "FM", "PLK"};
 
 /* ------------------------------------------------------------------ audio --- */
 static void midi_hook(uint8_t st, uint8_t d1, uint8_t d2)   /* the engine's notes, out to USB (the render) */
@@ -80,16 +92,38 @@ static void settings_defaults(void)
     fl_defaults(&set.p);
 }
 
-#define SET_SIZE_02 ((int)__builtin_offsetof(settings_t, p.click))   /* 0.1 / 0.2 saves end there */
+/* the saves of 0.1 .. 0.3: the same first 16 settings, 8 sounds of 20 bytes (17 used), then (0.3) click, channel */
+typedef struct {
+    uint32_t magic;
+    uint8_t head[16];
+    uint8_t sound[8][20];
+    uint8_t click, midi_ch, rsv[6];
+} settings_1_t;
+_Static_assert(__builtin_offsetof(fl_params_t, click) == 16, "the first 16 settings as 0.1 .. 0.3 kept them");
+#define SET1_SIZE_02 ((int)__builtin_offsetof(settings_1_t, click))   /* 0.1 / 0.2 end there */
 
 static void settings_load(void)
 {
-    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
-    if (n == SET_SIZE_02)                /* an older save: what came after, as new */
-        memset((uint8_t *)&set + SET_SIZE_02, 0, sizeof set - (uint32_t)SET_SIZE_02);
-    else if (n != (int)sizeof set)
+    static union {
+        settings_t s;
+        settings_1_t o;
+    } ld;
+    int n = plat_store_load(OBJ_SETTINGS, &ld, sizeof ld), i;
+    if (n == (int)sizeof(settings_t) && ld.s.magic == SET_MAGIC) {
+        set = ld.s;
+    } else if ((n == (int)sizeof(settings_1_t) || n == SET1_SIZE_02) && ld.o.magic == SET_MAGIC_1) {
+        settings_defaults();             /* an older save: its settings and its 8 sounds; the rest as new */
+        memcpy(&set.p, ld.o.head, 16);
+        for (i = 0; i < 8; i++)
+            memcpy(&set.p.sound[i], ld.o.sound[i], 17);
+        if (n == (int)sizeof(settings_1_t)) {
+            set.p.click = ld.o.click;
+            set.p.midi_ch = ld.o.midi_ch;
+        }
+    } else {
         n = -1;
-    if (n < 0 || set.magic != SET_MAGIC || !fl_params_valid(&set.p))
+    }
+    if (n < 0 || !fl_params_valid(&set.p))
         settings_defaults();
     fl_params = set.p;
 }
@@ -233,7 +267,19 @@ static void speak(void)
 
 static int page_now(void) { return ui.page; }
 
-static const uint8_t PAGE_BTN[NPG] = {B_HOME, B_FX, B_ENV, B_LFO, B_EDIT, B_ARP, B_SEQ, B_SEL, B_GLO, B_SAVE};
+static const uint8_t PAGE_BTN[NPG] = {B_HOME, B_FX, B_ENV, B_LFO, B_EDIT, B_ARP, B_SEQ, B_SEL, B_GLO, B_SAVE,
+                                      B_FX, B_FX, B_FX, B_FX};
+
+/* FX, again and again: the mix, then each effect, then back to PLAY */
+static void fx_button(void)
+{
+    static const uint8_t NEXT[5] = {PG_CHO, PG_DLY, PG_REV, PG_BASS, PG_MAIN};
+    int at = ui.page == PG_FX ? 0 : ui.page >= PG_CHO && ui.page <= PG_BASS ? 1 + ui.page - PG_CHO : -1;
+    ui.page = (uint8_t)(at < 0 ? PG_FX : NEXT[at]);
+    ui.reset = 0;
+    ui.redraw = 1;
+    app_say(PAGE_NAME[ui.page], "");
+}
 
 static void page_enter(int pg)           /* a page button: its page, or back to PLAY when it is already up */
 {
@@ -276,6 +322,10 @@ static uint8_t *knob_ref(int page, int k)   /* the 0..127 byte a knob edits, on 
     case PG_SEQ: return k == 1 ? &set.p.swing : k == 3 ? &set.p.click : 0;
     case PG_KEY: return k == 3 ? &set.p.bass_level : 0;
     case PG_GLO: return k == 3 ? &set.p.space : 0;
+    case PG_CHO: return k == 1 ? &s->chorus : k == 2 ? &s->cho_rate : k == 3 ? &s->cho_depth : 0;
+    case PG_DLY: return k == 1 ? &s->delay : k == 3 ? &s->dly_fb : 0;
+    case PG_REV: return k == 1 ? &s->reverb : k == 2 ? &s->rev_size : k == 3 ? &s->rev_tone : 0;
+    case PG_BASS: return k == 1 ? &set.p.bass_level : k == 3 ? &set.p.bass_tone : 0;
     default: return 0;
     }
 }
@@ -287,7 +337,7 @@ static float knob_get(int pg, int k, char *t)
 {
     uint8_t *v = knob_ref(pg, k);
     t[0] = 0;
-    if (v) {
+    if (v && !(pg == PG_CHO && k == 2)) {   /* (the chorus's rate: in Hz, below) */
         if (pg == PG_ARP && !*v)
             text_cat(t, "AUTO");
         else if ((pg == PG_SEQ && k == 3) && !*v)
@@ -345,6 +395,33 @@ static float knob_get(int pg, int k, char *t)
         int_text(ui.reset, t);
         text_cat(t, "%");
         return (float)ui.reset / 100.0f;
+    case PG_CHO * 4 + 2: {               /* the rate in Hz */
+        int32_t d = (int32_t)(0.5f * fm_exp2f((float)set.p.sound[set.p.preset].cho_rate * (7.0f / 127.0f)) + 0.5f);
+        char f[4];
+        int_text(d / 10, t);
+        text_cat(t, ".");
+        int_text(d % 10, f);
+        text_cat(t, f);
+        return (float)set.p.sound[set.p.preset].cho_rate / 127.0f;
+    }
+    case PG_CHO * 4 + 0:
+        text_cat(t, CHO_AB[set.p.sound[set.p.preset].cho_type]);
+        return (float)set.p.sound[set.p.preset].cho_type / (float)(FL_NCHO - 1);
+    case PG_DLY * 4 + 0:
+        text_cat(t, DLY_AB[set.p.sound[set.p.preset].dly_type]);
+        return (float)set.p.sound[set.p.preset].dly_type / (float)(FL_NDLY - 1);
+    case PG_DLY * 4 + 2:
+        text_cat(t, FL_DLY_TIME_NAME[set.p.sound[set.p.preset].dly_time]);
+        return (float)set.p.sound[set.p.preset].dly_time / (float)(FL_NDLY_TIME - 1);
+    case PG_REV * 4 + 0:
+        text_cat(t, REV_AB[set.p.sound[set.p.preset].rev_type]);
+        return (float)set.p.sound[set.p.preset].rev_type / (float)(FL_NREV - 1);
+    case PG_BASS * 4 + 0:
+        text_cat(t, BASS_AB[set.p.bass_type]);
+        return (float)set.p.bass_type / (float)(FL_NBASS - 1);
+    case PG_BASS * 4 + 2:
+        text_cat(t, set.p.bass == 2 ? "PULS" : BASS_NAME[set.p.bass]);
+        return (float)set.p.bass / 2.0f;
     default:
         return -1.0f;                    /* no knob here */
     }
@@ -416,6 +493,40 @@ static void knob_turn(int page, int k, int32_t d)
         app_say("SOUND", FL_PRESET_NAME[set.p.preset]);
         touch_setting();
         return;
+    case PG_CHO * 4 + 0: {
+        fl_sound_t *sd = &set.p.sound[set.p.preset];
+        sd->cho_type = (uint8_t)clamp(sd->cho_type + one, 0, FL_NCHO - 1);
+        app_say("CHORUS", FL_CHO_NAME[sd->cho_type]);
+        touch_setting();
+        return;
+    }
+    case PG_DLY * 4 + 0: {
+        fl_sound_t *sd = &set.p.sound[set.p.preset];
+        sd->dly_type = (uint8_t)clamp(sd->dly_type + one, 0, FL_NDLY - 1);
+        app_say("DELAY", FL_DLY_NAME[sd->dly_type]);
+        touch_setting();
+        return;
+    }
+    case PG_DLY * 4 + 2: {
+        fl_sound_t *sd = &set.p.sound[set.p.preset];
+        sd->dly_time = (uint8_t)clamp(sd->dly_time + one, 0, FL_NDLY_TIME - 1);
+        break;
+    }
+    case PG_REV * 4 + 0: {
+        fl_sound_t *sd = &set.p.sound[set.p.preset];
+        sd->rev_type = (uint8_t)clamp(sd->rev_type + one, 0, FL_NREV - 1);
+        app_say("REVERB", FL_REV_NAME[sd->rev_type]);
+        touch_setting();
+        return;
+    }
+    case PG_BASS * 4 + 0:
+        set.p.bass_type = (uint8_t)clamp(set.p.bass_type + one, 0, FL_NBASS - 1);
+        app_say("BASS", FL_BASS_NAME[set.p.bass_type]);
+        touch_setting();
+        return;
+    case PG_BASS * 4 + 2:
+        set.p.bass = (uint8_t)clamp(set.p.bass + one, 0, 2);
+        break;
     case PG_SAVE * 4 + 3:                /* turned all the way: the sound as it came */
         ui.reset = clamp(ui.reset + d * 4, 0, 100);
         if (ui.reset >= 100) {
@@ -501,7 +612,7 @@ static void button_press(uint32_t k)
         }
         break;
     case B_FX:
-        page_enter(PG_FX);
+        fx_button();
         break;
     case B_ENV:
         page_enter(PG_ENV);
@@ -645,7 +756,8 @@ static const uint16_t KCOL[4] = {K_BLUE, K_GREEN, K_WHITE, K_ORANGE};
 #define K_PURPLE RGB(190, 120, 255)
 #define K_YELLOW RGB(250, 210, 60)
 static const uint16_t PAGE_COL[NPG] = {K_WHITE, K_BLUE, K_GREEN, K_ORANGE, K_PURPLE,
-                                       K_GREEN, K_BLUE, K_YELLOW, K_WHITE, K_ORANGE};
+                                       K_GREEN, K_BLUE, K_YELLOW, K_WHITE, K_ORANGE,
+                                       K_BLUE, K_GREEN, K_WHITE, K_ORANGE};
 #define PI_F 3.14159265f
 
 static void note_text(int note, char *b)
@@ -945,6 +1057,16 @@ static void draw_edit(void)
 }
 
 /* ---- FX: chorus, delay, reverb, and the bass under them ---- */
+static void fx_dots(int at, int32_t y)  /* FX's five pages: the mix, chorus, delay, reverb, bass */
+{
+    int i;
+    for (i = 0; i < 5; i++)
+        if (i == at)
+            disc(196 + i * 9, y, 3, PAGE_COL[ui.page]);
+        else
+            disc(196 + i * 9, y, 2, G_LINE);
+}
+
 static void draw_fx(void)
 {
     const fl_sound_t *s = &set.p.sound[set.p.preset];
@@ -954,13 +1076,17 @@ static void draw_fx(void)
     text_mid(42, 0, &FONT_XS, "CHORUS", K_BLUE);
     text_mid(120, 0, &FONT_XS, "DELAY", K_GREEN);
     text_mid(198, 0, &FONT_XS, "REVERB", K_WHITE);
+    text_mid(42, 16, &FONT_XS, FL_CHO_NAME[s->cho_type], G_TEXT);
+    text_mid(120, 16, &FONT_XS, FL_DLY_NAME[s->dly_type], G_TEXT);
+    text_mid(198, 16, &FONT_XS, FL_REV_NAME[s->rev_type], G_TEXT);
+    fx_dots(0, 137);
     {                                    /* chorus: two voices swaying against each other */
-        float a = 2.0f + (float)s->chorus * (22.0f / 127.0f);
+        float a = 2.0f + (float)s->chorus * (20.0f / 127.0f);
         int32_t p1 = 0, p2 = 0;
         for (x = 6; x <= 78; x++) {
             float u = (float)(x - 6) / 72.0f;
-            int32_t y1 = 62 - (int32_t)(a * fm_sin_turns(u * 1.5f + t * 0.4f));
-            int32_t y2 = 62 - (int32_t)(a * fm_sin_turns(u * 1.5f - t * 0.4f + 0.5f));
+            int32_t y1 = 70 - (int32_t)(a * fm_sin_turns(u * 1.5f + t * 0.4f));
+            int32_t y2 = 70 - (int32_t)(a * fm_sin_turns(u * 1.5f - t * 0.4f + 0.5f));
             if (x > 6)
                 line2(x - 1, p1, x, y1, K_BLUE);
             if ((x & 1) == 0)
@@ -971,29 +1097,214 @@ static void draw_fx(void)
         (void)p2;
     }
     {                                    /* delay: the echoes, fading */
-        int32_t h = 6 + s->delay * 84 / 127, lit = (int32_t)(plat_ms() / 160u % 7u);
+        int32_t h = 6 + s->delay * 64 / 127, lit = (int32_t)(plat_ms() / 160u % 7u);
         float g = 1.0f;
         for (i = 0; i < 7; i++) {
             int32_t hh = (int32_t)((float)h * g);
             cv_rect(88 + i * 9, 110 - hh, 6, hh, i == lit ? K_GREEN : RGB(30, 110, 60));
-            g *= 0.72f;
+            g *= 0.35f + 0.6f * (float)s->dly_fb / 127.0f;
         }
     }
     {                                    /* reverb: rings spreading out */
-        int32_t n = 1 + s->reverb * 6 / 127, step = 6;
-        float grow = t * 6.0f - fm_floorf(t * 6.0f / (float)step) * (float)step;
+        int32_t n = 1 + s->reverb * 6 / 127, step = 5;
+        float grow = t * 5.0f - fm_floorf(t * 5.0f / (float)step) * (float)step;
         for (i = 0; i < n; i++) {
             int32_t r = 4 + i * step + (int32_t)grow;
-            ring(198, 64, r, i == n - 1 ? G_LINE : K_WHITE);
+            ring(198, 74, r, i == n - 1 ? G_LINE : K_WHITE);
         }
     }
     {                                    /* the bass (K4, orange) */
         int32_t w = set.p.bass_level * 140 / 127;
-        cv_text(6, 120, &FONT_XS, "BASS", G_TEXT);
-        cv_rect(48, 126, 140, 4, G_DIM);
-        cv_rect(48, 126, set.p.bass ? w : 0, 4, K_ORANGE);
-        cv_text(198, 120, &FONT_XS, set.p.bass == 0 ? "OFF" : set.p.bass == 1 ? "ROOT" : "PLS", G_TEXT);
+        cv_text(6, 108, &FONT_XS, BASS_AB[set.p.bass_type], G_TEXT);
+        cv_rect(48, 114, 140, 4, G_DIM);
+        cv_rect(48, 114, set.p.bass ? w : 0, 4, K_ORANGE);
+        cv_text(198, 108, &FONT_XS, set.p.bass == 0 ? "OFF" : set.p.bass == 1 ? "ROOT" : "PLS", G_TEXT);
     }
+    cv_text(6, 129, &FONT_XS, "FX AGAIN: EACH EFFECT", G_LINE);
+    cv_blit(0, 24);
+}
+
+/* ---- the effects one by one (FX again and again): the type big, a picture of what the knobs do ---- */
+static void fx_head(const char *type)    /* the type (K1, blue), and the dots: where in FX we are */
+{
+    cv_text(6, 0, &FONT_L, type, K_BLUE);
+    fx_dots(1 + ui.page - PG_CHO, 8);
+}
+
+static void mix_bar(int32_t v)           /* K2, green: how much of it */
+{
+    cv_rect(6, 136, 228, 3, G_DIM);
+    cv_rect(6, 136, v * 228 / 127, 3, K_GREEN);
+}
+
+static void draw_cho(void)
+{
+    const fl_sound_t *s = &set.p.sound[set.p.preset];
+    float t = (float)(plat_ms() % 100000u) * 0.001f;
+    float hz = 0.05f * fm_exp2f((float)s->cho_rate * (7.0f / 127.0f)), ph = t * (hz < 3.0f ? hz : 3.0f);
+    float a = 4.0f + (float)s->cho_depth * (34.0f / 127.0f);
+    int32_t x, k, n = s->cho_type == FL_CHO_ENSEMBLE ? 3 : s->cho_type == FL_CHO_CLASSIC ? 2 : 1;
+    char tt[16];
+    cv_begin(240, 144, C_BLACK);
+    fx_head(FL_CHO_NAME[s->cho_type]);
+    {                                    /* RATE, in Hz with a decimal */
+        int32_t d = (int32_t)(hz * 10.0f + 0.5f);
+        char f[4];
+        int_text(d / 10, tt);
+        text_cat(tt, ".");
+        int_text(d % 10, f);
+        text_cat(tt, f);
+    }
+    if (s->cho_type == FL_CHO_ROTARY) {  /* the horn going round */
+        float c = fm_sin_turns(ph + 0.25f), sn = fm_sin_turns(ph);
+        ring(120, 84, 40, G_LINE);
+        ring(120, 84, 41, G_LINE);
+        line2(120 - (int32_t)(36.0f * c), 84 - (int32_t)(36.0f * sn * 0.4f), 120 + (int32_t)(36.0f * c),
+              84 + (int32_t)(36.0f * sn * 0.4f), K_WHITE);
+        disc(120 + (int32_t)(36.0f * c), 84 + (int32_t)(36.0f * sn * 0.4f), 6, K_ORANGE);
+    } else {
+        for (k = 0; k < n; k++) {        /* the taps, each a wave swaying: depth (orange) how far */
+            int32_t py = 0;
+            uint16_t col = k == 0 ? K_ORANGE : k == 1 ? K_WHITE : RGB(150, 150, 160);
+            for (x = 6; x <= 234; x++) {
+                float u = (float)(x - 6) / 228.0f;
+                int32_t y = 84 - (int32_t)(a * fm_sin_turns(u * 2.0f + ph + (float)k / (float)n));
+                if (x > 6)
+                    line2(x - 1, py, x, y, col);
+                py = y;
+            }
+        }
+        if (s->cho_type == FL_CHO_FLANGER)   /* the comb's notches sweeping */
+            for (k = 0; k < 6; k++) {
+                int32_t nx = 20 + k * 38 + (int32_t)(14.0f * fm_sin_turns(ph));
+                cv_rect(nx, 46, 1, 76, G_LINE);
+            }
+    }
+    cv_text(234 - text_w(&FONT_XS, tt) - 24, 124, &FONT_XS, tt, K_WHITE);
+    cv_text(234 - 18, 124, &FONT_XS, "Hz", G_TEXT);
+    mix_bar(s->chorus);
+    cv_blit(0, 24);
+}
+
+static void draw_dly(void)
+{
+    const fl_sound_t *s = &set.p.sound[set.p.preset];
+    uint32_t now = plat_ms();
+    float beats = FL_DLY_TIME_BEATS[s->dly_time], g = 1.0f, fb = 0.1f + 0.85f * (float)s->dly_fb / 127.0f;
+    int32_t gap = (int32_t)(beats * 48.0f), i, x, h0 = 54, dt = s->dly_type;
+    int32_t lit = (int32_t)(now / (uint32_t)(60000u / set.p.bpm * (uint32_t)(beats * 100.0f) / 100u + 1u) % 12u);
+    cv_begin(240, 144, C_BLACK);
+    fx_head(FL_DLY_NAME[dt]);
+    cv_text(234 - text_w(&FONT_B, FL_DLY_TIME_NAME[s->dly_time]), 42, &FONT_B, FL_DLY_TIME_NAME[s->dly_time], K_WHITE);
+    for (i = 0; i <= 4; i++)             /* the beats */
+        cv_rect(10 + i * 48, 128, 1, 6, G_LINE);
+    cv_rect(10, 132, 220, 1, G_LINE);
+    for (i = 0, x = 10; x < 232 && i < 12; i++, x += gap) {   /* the repeats: one each TIME, smaller by FEEDBACK */
+        int32_t h = (int32_t)((float)h0 * g), w = dt == FL_DLY_HIFI ? 2 : 6, y;
+        uint16_t c = i == lit ? K_ORANGE : i == 0 ? K_WHITE : RGB(200, 110, 50);
+        if (h < 2)
+            break;
+        if (dt == FL_DLY_LOFI)           /* in steps */
+            h = (h + 7) / 8 * 8;
+        y = dt == FL_DLY_PINGPONG && (i & 1) ? 128 - h / 2 : 128 - h;
+        if (dt == FL_DLY_PINGPONG && (i & 1))
+            h /= 2;                      /* (the other side) */
+        if (dt == FL_DLY_REVERSE) {      /* each repeat swelling instead of struck */
+            int32_t k;
+            for (k = 0; k < 10 && x + k < 232; k++)
+                cv_rect(x + k - 10 + (i ? 0 : 10), 128 - h * (k + 1) / 10, 1, h * (k + 1) / 10, c);
+        } else {
+            cv_rect(x, y, w, h, c);
+            if (dt == FL_DLY_TAPE)       /* smeared */
+                cv_rect(x + w, y + 3, 3, h - 3 > 0 ? h - 3 : 1, RGB(110, 60, 30));
+        }
+        g *= fb;
+        if (gap < 4)
+            break;
+    }
+    mix_bar(s->delay);
+    cv_blit(0, 24);
+}
+
+static void draw_rev(void)
+{
+    const fl_sound_t *s = &set.p.sound[set.p.preset];
+    float t = (float)(plat_ms() % 100000u) * 0.001f;
+    int32_t i, n = 2 + s->rev_size * 7 / 127, rt = s->rev_type;
+    uint16_t hi = s->rev_tone > 84 ? K_WHITE : s->rev_tone > 42 ? RGB(170, 170, 180) : RGB(110, 100, 90);
+    float grow = t * 5.0f - fm_floorf(t * 5.0f / 6.0f) * 6.0f;
+    uint32_t r = 777u;
+    cv_begin(240, 144, C_BLACK);
+    fx_head(FL_REV_NAME[rt]);
+    for (i = 0; i < n; i++) {            /* DECAY: how many; TONE: how bright */
+        int32_t q = 4 + i * 6 + (int32_t)grow;
+        uint16_t c = i == n - 1 ? G_LINE : i < 2 ? K_ORANGE : hi;
+        switch (rt) {
+        case FL_REV_ROOM:                /* walls */
+            cv_rect(120 - q, 84 - q * 2 / 3, 2 * q, 1, c);
+            cv_rect(120 - q, 84 + q * 2 / 3, 2 * q, 1, c);
+            cv_rect(120 - q, 84 - q * 2 / 3, 1, q * 4 / 3, c);
+            cv_rect(120 + q, 84 - q * 2 / 3, 1, q * 4 / 3, c);
+            break;
+        case FL_REV_PLATE:               /* a plate, ringing */
+            cv_rect(30, 50 + i * 9, 180, 1, c);
+            cv_rect(30 + (int32_t)(8.0f * fm_sin_turns(t * 2.0f + (float)i * 0.3f)) + 80, 48 + i * 9, 20, 4, c);
+            break;
+        case FL_REV_CLOUD: {             /* drifting */
+            int32_t k;
+            for (k = 0; k < 8; k++) {
+                r = r * 1103515245u + 12345u;
+                cv_rect(20 + (int32_t)((r >> 8) % 200u) + (int32_t)(6.0f * fm_sin_turns(t * 0.3f + (float)k)),
+                        44 + (int32_t)((r >> 20) % 80u), 3, 3, c);
+            }
+            break;
+        }
+        default:                         /* HALL, SHIMMER: rings */
+            ring(120, 84, q, c);
+            break;
+        }
+    }
+    if (rt == FL_REV_SHIMMER)            /* sparks rising an octave */
+        for (i = 0; i < 10; i++) {
+            float u = t * 0.6f + (float)i * 0.1f;
+            int32_t y = 124 - (int32_t)((u - fm_floorf(u)) * 84.0f);
+            cv_rect(40 + i * 17, y, 2, 2, K_WHITE);
+        }
+    mix_bar(s->reverb);
+    cv_blit(0, 24);
+}
+
+static void draw_bass(void)
+{
+    int32_t x, py = 0, on = set.p.bass != 0, ty = set.p.bass_type;
+    cv_begin(240, 144, C_BLACK);
+    fx_head(FL_BASS_NAME[ty]);
+    for (x = 0; x <= 200; x++) {         /* two cycles of its wave */
+        float u = (float)x / 100.0f, ph = u - fm_floorf(u), y;
+        switch (ty) {
+        case FL_BASS_SUB: y = fm_sin_turns(ph); break;
+        case FL_BASS_SAW: y = 1.0f - 2.0f * ph; break;
+        case FL_BASS_SQUARE: y = ph < 0.5f ? 0.8f : -0.8f; break;
+        case FL_BASS_FM: y = fm_sin_turns(ph + 0.4f * fm_sin_turns(ph)); break;
+        case FL_BASS_PLUCK: y = (0.7f * fm_sin_turns(ph) + 0.45f * (1.0f - 2.0f * ph)) * (1.0f - u * 0.4f); break;
+        default: y = 0.7f * fm_sin_turns(ph) + 0.45f * (1.0f - 2.0f * ph); break;
+        }
+        {
+            int32_t yy = 82 - (int32_t)(y * 28.0f);
+            if (x)
+                line2(14 + x - 1, py, 14 + x, yy, on ? K_WHITE : G_LINE);
+            py = yy;
+        }
+    }
+    {                                    /* TONE (orange): its filter */
+        int32_t fx = 30 + set.p.bass_tone * 160 / 127;
+        cv_rect(14, 124, fx - 14, 2, K_ORANGE);
+        line2(fx, 124, fx + 24, 132, K_ORANGE);
+    }
+    cv_text(170, 42, &FONT_XS, "PLAY", G_TEXT);
+    cv_text(206, 42, &FONT_XS, set.p.bass == 0 ? "OFF" : set.p.bass == 1 ? "ROOT" : "PLS", K_WHITE);
+    cv_rect(226, 70, 6, 56, G_DIM);      /* LEVEL (green) */
+    cv_rect(226, 126 - set.p.bass_level * 56 / 127, 6, set.p.bass_level * 56 / 127, K_GREEN);
     cv_blit(0, 24);
 }
 
@@ -1255,10 +1566,12 @@ static void draw_save(void)
     cv_begin(240, 144, C_BLACK);
     cv_text(6, 0, &FONT_XS, set_dirty ? "CHANGES NOT SAVED" : "ALL SAVED", set_dirty ? K_ORANGE : K_GREEN);
     cv_text(234 - text_w(&FONT_XS, "v" FLORA_VERSION), 0, &FONT_XS, "v" FLORA_VERSION, G_LINE);
-    for (i = 0; i < FL_NPRESETS; i++) {  /* two columns of four */
-        int32_t x = 6 + (i / 4) * 116, y = 22 + (i % 4) * 22;
+    for (i = set.p.preset / 8 * 8; i < set.p.preset / 8 * 8 + 8; i++) {   /* the preset's eight: two columns of four */
+        int32_t x = 6 + ((i % 8) / 4) * 116, y = 22 + (i % 4) * 22;
         int cur = i == set.p.preset;
         char nm[4];
+        if (i >= FL_NPRESETS)
+            break;
         if (cur)
             cv_rect(x - 2, y - 1, 112, 20, K_BLUE);
         int_text(i + 1, nm);
@@ -1329,6 +1642,10 @@ static void draw_page(void)
     case PG_KEY: draw_key(); break;
     case PG_GLO: draw_glo(); break;
     case PG_SAVE: draw_save(); break;
+    case PG_CHO: draw_cho(); break;
+    case PG_DLY: draw_dly(); break;
+    case PG_REV: draw_rev(); break;
+    case PG_BASS: draw_bass(); break;
     default: draw_play(); break;
     }
 }
@@ -1375,6 +1692,7 @@ void app_frame(void)
         ui.loop_drawn = now;
         draw_page();
     } else if (now - ui.loop_drawn >= 50u && (ui.page == PG_FX || ui.page == PG_LFO || ui.page == PG_SEQ ||
+                                              ui.page == PG_CHO || ui.page == PG_DLY || ui.page == PG_REV ||
                                               (ui.page == PG_MAIN && fl_view.loop_state == 2))) {
         ui.loop_drawn = now;             /* the moving pictures, 20 times a second */
         draw_page();
@@ -1407,8 +1725,16 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "loop"))
         *got = fl_view.loop_state;
     else if (!strcmp(what, "page"))      /* the page on screen: 0 PLAY, 1 FX, 2 ENV, 3 LFO, 4 EDIT, 5 ARP, 6 SEQ,
-                                          * 7 KEY, 8 GLOBAL, 9 SAVE */
+                                          * 7 KEY, 8 GLOBAL, 9 SAVE, 10 CHORUS, 11 DELAY, 12 REVERB, 13 BASS */
         *got = ui.page;
+    else if (!strcmp(what, "chotype"))
+        *got = set.p.sound[set.p.preset].cho_type;
+    else if (!strcmp(what, "dlytype"))
+        *got = set.p.sound[set.p.preset].dly_type;
+    else if (!strcmp(what, "revtype"))
+        *got = set.p.sound[set.p.preset].rev_type;
+    else if (!strcmp(what, "basstype"))
+        *got = set.p.bass_type;
     else if (!strcmp(what, "looplen"))
         *got = set.p.loop_len;
     else if (!strcmp(what, "click"))

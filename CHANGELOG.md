@@ -11,6 +11,19 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.4.0] - 2026-12-16
+
+- **24 sonidos** (antes 8): SUNSET PAD, TAPE KEYS, LOFI PIANO, WURLY, STRING MACH, BRASS, CHOIR, BELLS, MARIMBA,
+  GOSPEL, CHURCH, DUB STAB, REVERSO, SHIMMER, JET PAD y CHIPTUNE.
+- **Tipos de efecto**, de cada sonido:
+  - Chorus: CLASSIC, ENSEMBLE, FLANGER, ROTARY; con RATE y DEPTH.
+  - Delay: PING-PONG, TAPE, LOFI, HIFI, REVERSE; con TIME (1/16 a 1/2, al tempo) y FEEDBACK.
+  - Reverb: HALL, ROOM, PLATE, CLOUD, SHIMMER; con DECAY y TONE.
+  - Bajo: ROUND, SUB, SAW, SQUARE, FM, PLUCK; con TONE.
+- **FX otra vez** recorre los efectos: mezcla → CHORUS → DELAY → REVERB → BASS → PLAY.
+- SAVE muestra los sonidos de 8 en 8.
+- Los guardados de 0.1 a 0.3 se cargan: tus 8 sonidos y ajustes se mantienen, y suenan igual que antes.
+
 ## [0.3.0] - 2026-12-16
 
 - **ARP, SEQ, SEL, GLO y SAVE ahora son páginas**, como FX: un toque entra (el LED queda encendido), otro toque

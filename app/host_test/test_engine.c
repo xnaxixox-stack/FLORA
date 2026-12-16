@@ -169,12 +169,13 @@ int main(int argc, char **argv)
             {KEY_C4 + 2, FL_M_MIN | FL_M_m7 | FL_M_9},     /* Dm9 */
             {KEY_C4, FL_M_MAJ | FL_M_M7 | FL_M_9},         /* Cmaj9 */
         };
-        static const uint8_t PERF_FOR[FL_NPRESETS] = {FL_PERF_CHORD, FL_PERF_STRUM, FL_PERF_PATTERN, FL_PERF_UP,
+        static const uint8_t PERF_FOR[8] = {FL_PERF_CHORD, FL_PERF_STRUM, FL_PERF_PATTERN, FL_PERF_UP,
                                                       FL_PERF_UPDOWN, FL_PERF_CHORD, FL_PERF_CHORD, FL_PERF_RANDOM};
         int p, c;
         for (p = 0; p < FL_NPRESETS; p++) {
             fl_params.preset = (uint8_t)p;
-            fl_params.perf = PERF_FOR[p];
+            fl_params.perf = PERF_FOR[p % 8];
+            fl_params.bass_type = (uint8_t)(p % FL_NBASS);
             fl_params.rate = p == 2 ? 40 : 64;
             fl_params.voicing = (uint8_t)(p % FL_NVOICING);
             fl_params.bass = p == 3 ? 2 : 1;
@@ -248,6 +249,49 @@ int main(int argc, char **argv)
     run(5.0f);
     printf("render cost here: %.2f%% of real time (strings, %d voices)\n",
            100.0 * render_s / ((double)rendered / 44100.0), fl_view.active_voices);
+
+    /* every effect type with everything at most: finite, and with short repeats dying away (nothing stuck) */
+    {
+        static float sb[2 * 256];
+        int ct, dt, rt, b, j, sbad = 0, stuck = 0;
+        for (ct = 0; ct < FL_NCHO; ct++)
+            for (dt = 0; dt < FL_NDLY; dt++)
+                for (rt = 0; rt < FL_NREV; rt++) {
+                    fl_sound_t *sd;
+                    float ms = 0.0f;
+                    fl_defaults(&fl_params);
+                    fl_init();
+                    fl_params.space = 127;
+                    fl_params.bpm = 240;
+                    fl_params.bass_type = (uint8_t)((ct + dt + rt) % FL_NBASS);
+                    sd = &fl_params.sound[0];
+                    sd->cho_type = (uint8_t)ct;
+                    sd->dly_type = (uint8_t)dt;
+                    sd->rev_type = (uint8_t)rt;
+                    sd->chorus = sd->delay = sd->reverb = sd->cho_depth = sd->dly_fb = 127;
+                    sd->rev_size = 100;
+                    sd->dly_time = 0;
+                    fl_post(FL_EV_ROOT_ON, KEY_C4, FL_M_MAJ | FL_M_M7);
+                    for (b = 0; b < 2400; b++) {      /* 14 s: 2 held, then 12 to die away */
+                        if (b == 350)
+                            fl_post(FL_EV_ROOT_OFF, KEY_C4, 0);
+                        fl_render(sb, 256);
+                        for (j = 0; j < 512; j++) {
+                            if (!(sb[j] == sb[j]) || fabsf(sb[j]) > 1.0001f)
+                                sbad++;
+                            if (b >= 2300)
+                                ms += sb[j] * sb[j];
+                        }
+                    }
+                    if (sqrtf(ms / (100.0f * 512.0f)) > 0.05f) {
+                        stuck++;
+                        printf("  still sounding: chorus %d delay %d reverb %d\n", ct, dt, rt);
+                    }
+                }
+        CHECK(sbad == 0, "effects at their extremes: %d samples NaN or out of range", sbad);
+        CHECK(stuck == 0, "effects at their extremes: %d never die away", stuck);
+        printf("effects: %d types x types x types at their extremes, finite and dying away\n", FL_NCHO * FL_NDLY * FL_NREV);
+    }
 
     CHECK(bad == 0, "%d samples NaN or out of range", bad);
     printf("peak %.3f, %s\n", peak, path);
