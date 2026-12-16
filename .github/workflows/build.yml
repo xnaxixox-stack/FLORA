@@ -1,18 +1,25 @@
 # FLORA's firmware, built on every push to main (and by hand): the package for the FM-1 as an artifact to download.
+# A version tag (v0.3.0) also makes a GitHub release with flora-v0.3.0.fwsc; by hand, `tag` builds an older tag's.
 # The toolchain and the SDK files come pinned by fm1-base (base/tools/toolchain.lock), as in its own host tests.
 name: Build firmware
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "A version tag to build and release (v0.1.0); empty: this branch"
+        required: false
+        default: 
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag }}
   cancel-in-progress: true
 
 jobs:
@@ -36,11 +43,16 @@ jobs:
     name: FM-1 package
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    permissions:
+      contents: write                           # the release, on a version tag
+    env:
+      TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive                 # fm1-base in base/, felucca-bsp in base/bsp/
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
 
@@ -81,3 +93,21 @@ jobs:
             app/build/host/*.png
             app/build/host/*.wav
           if-no-files-found: warn
+
+      - name: Release (a version tag)
+        if: startsWith(env.TAG, 'v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp app/build/flora.fwsc "flora-$TAG.fwsc"
+          # the notes: this version's part of CHANGELOG.md, as the default branch has it (an old tag has none)
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md" -H "Accept: application/vnd.github.raw" > changelog.md || true
+          awk -v v="${TAG#v}" '/^## /{p = index($0, "[" v "]") > 0; next} p' changelog.md > notes.md
+          [ -s notes.md ] || echo "FLORA $TAG. See CHANGELOG.md." > notes.md
+          printf '\n---\nInstall: `fm1_install.py flora-%s.fwsc` (README.md).\n' "$TAG" >> notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "flora-$TAG.fwsc" --clobber
+          else
+            gh release create "$TAG" "flora-$TAG.fwsc" --title "FLORA $TAG" --notes-file notes.md --verify-tag
+          fi

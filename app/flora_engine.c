@@ -108,6 +108,7 @@ const char *const FL_PRESET_NAME[FL_NPRESETS] = {"DREAM PAD", "E.PIANO", "REED K
 const char *const FL_PERF_NAME[FL_NPERF] = {"CHORD", "STRUM", "ARP UP", "ARP DOWN", "ARP U/D", "ARP RND",
                                             "PATTERN"};
 const char *const FL_VOICING_NAME[FL_NVOICING] = {"CLOSE", "OPEN", "DROP 2", "SPREAD"};
+const char *const FL_LOOP_LEN_NAME[5] = {"FREE", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
 
 /*  engine wave detune cutoff reso envamt  A   D   S   R  vib lfoF rate cho dly rev level */
 const fl_sound_t FL_FACTORY[FL_NPRESETS] = {
@@ -147,7 +148,8 @@ int fl_params_valid(const fl_params_t *p)
     int i;
     if (p->preset >= FL_NPRESETS || p->perf >= FL_NPERF || p->voicing >= FL_NVOICING || p->octave < -2 ||
         p->octave > 2 || p->key < -1 || p->key > 11 || p->bpm < 40 || p->bpm > 240 || p->bass > 2 || p->hold > 1 ||
-        p->rate > 127 || p->space > 127 || p->bass_level > 127 || p->midi_out > 1)
+        p->rate > 127 || p->space > 127 || p->bass_level > 127 || p->midi_out > 1 || p->gate > 127 ||
+        p->swing > 127 || p->loop_len > 4 || p->click > 127 || p->midi_ch > 15)
         return 0;
     for (i = 0; i < FL_NPRESETS; i++)
         if (p->sound[i].engine > FL_ENG_ORGAN || p->sound[i].wave > 7)
@@ -691,7 +693,7 @@ static uint8_t arp_seq[FL_MAX_CHORD * 2];
 static int narp;
 static uint32_t chord_serial;
 
-static const uint16_t PATTERNS[8] = {
+const uint16_t FL_PATTERNS[8] = {
     0x1111, /* x...x...x...x... quarters */
     0x5555, /* x.x.x.x.x.x.x.x. eighths */
     0x4925, /* x..x..x.x..x..x. (3+3+2) */
@@ -793,20 +795,74 @@ static void chord_change(int root, uint32_t mods)
     view_chord();
 }
 
+static float gate_of(float auto_gate)    /* the arp / pattern's note length, of a step */
+{
+    return fl_params.gate ? 0.05f + (float)fl_params.gate * (0.9f / 127.0f) : auto_gate;
+}
+
+static float step_len(void)                /* the wait after a step: swing holds the on steps, delays the off */
+{
+    float st = fl_params.perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
+    float sw = (float)fl_params.swing * (0.4f / 127.0f);
+    return st * ((step_n & 1) ? 1.0f + sw : 1.0f - sw);   /* (step_n: the step to come) */
+}
+
+/* the metronome: a short blip on each beat, higher on the bar's first; in step with the loop */
+static float click_left, click_env, click_ph, click_inc;
+static int click_n;
+
+static void click_sync(void)
+{
+    click_left = 0.0f;
+    click_n = 0;
+}
+
+static void click_render(float *L, float *R, uint32_t m)
+{
+    uint32_t i;
+    if (!fl_params.click) {
+        click_left = 0.0f;
+        click_n = 0;
+    } else {
+        click_left -= (float)m;
+        if (click_left <= 0.0f) {
+            click_env = 1.0f;
+            click_ph = 0.0f;
+            click_inc = (click_n % 4 == 0 ? 2000.0f : 1300.0f) / SRF;
+            click_n++;
+            click_left += beat_samples();
+        }
+    }
+    if (click_env < 0.001f)
+        return;
+    {
+        float g = (float)fl_params.click * (0.35f / 127.0f);
+        for (i = 0; i < m; i++) {
+            float v = fl_sin2pi(click_ph) * click_env * g;
+            L[i] += v;
+            R[i] += v;
+            click_ph += click_inc;
+            if (click_ph >= 1.0f)
+                click_ph -= 1.0f;
+            click_env *= 0.9981f;          /* about 12 ms */
+        }
+    }
+}
+
 static void fire_step(void)
 {
     int perf = fl_params.perf, i;
     float st = perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
     if (perf == FL_PERF_PATTERN) {
-        uint16_t pat = PATTERNS[fl_params.rate * 8 / 128];
+        uint16_t pat = FL_PATTERNS[fl_params.rate * 8 / 128];
         if (pat >> step_n & 1u) {
             release_chord_voices();
             for (i = 0; i < nchord; i++)
-                voice_start(chord[i], (step_n & 3) ? 0.62f : 0.85f, (int32_t)(st * 0.8f));
+                voice_start(chord[i], (step_n & 3) ? 0.62f : 0.85f, (int32_t)(st * gate_of(0.8f)));
         }
         step_n = (step_n + 1) & 15;
     } else if (narp) {
-        voice_start(arp_seq[arp_i], (step_n & 3) ? 0.68f : 0.88f, (int32_t)(st * 0.6f));
+        voice_start(arp_seq[arp_i], (step_n & 3) ? 0.68f : 0.88f, (int32_t)(st * gate_of(0.6f)));
         step_n = (step_n + 1) & 15;
         if (perf == FL_PERF_RANDOM) {
             arp_i = (int)(fl_rand() % (uint32_t)narp);
@@ -847,6 +903,7 @@ static void loop_record_state(void)        /* while recording: the live chord's 
             return;
         loop_started = 1;
         loop_t = 0;
+        click_sync();
     }
     if (loop_n < LOOP_MAX) {
         loop_ev[loop_n].t = loop_t;
@@ -877,12 +934,17 @@ static void loop_finish(void)
     loop_t = 0;
     loop_next = 0;
     loopsrc.root = -1;
+    click_sync();
 }
 
 static void loop_advance(uint32_t m)
 {
-    if (loop_state == 1 && loop_started)
+    if (loop_state == 1 && loop_started) {
+        static const uint8_t BARS[5] = {0, 1, 2, 4, 8};
         loop_t += m;
+        if (fl_params.loop_len && (float)loop_t >= (float)(BARS[fl_params.loop_len] * 4u) * beat_samples())
+            loop_finish();                 /* a set length: it closes itself and plays */
+    }
     if (loop_state != 2)
         return;
     while (loop_next < loop_n && loop_ev[loop_next].t <= loop_t) {
@@ -894,6 +956,7 @@ static void loop_advance(uint32_t m)
     if (loop_t >= loop_len) {
         loop_t -= loop_len;
         loop_next = 0;
+        click_sync();
         if (loop_n && loop_ev[0].t > 0)    /* a loop that starts in silence: silence */
             loopsrc.root = -1;
     }
@@ -1199,7 +1262,7 @@ void fl_render(float *out, uint32_t n)
                 step_left -= (float)m;
                 while (step_left <= 0.0f) {
                     fire_step();
-                    step_left += perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
+                    step_left += step_len();
                 }
             }
             if (fl_params.bass == 2) {     /* the bass pulses root / octave on the eighths */
@@ -1225,6 +1288,7 @@ void fl_render(float *out, uint32_t n)
         fx(L, R, m);
         if (BASSV->active)                 /* the bass: dry, after the effects, centred */
             voice_render(BASSV, 0, L, R, m, 0.0f);
+        click_render(L, R, m);
         for (i = 0; i < m; i++) {
             out[2u * (done + i)] = fl_sat(L[i] * 2.0f);   /* +6 dB, then the soft clip */
             out[2u * (done + i) + 1u] = fl_sat(R[i] * 2.0f);

@@ -3,9 +3,9 @@
  *
  *   The keys:     F3 .. C4 (the eight lowest) are the chord buttons: DIM, MIN, MAJ, SUS, 6, m7, M7, 9.
  *                 C#4 .. G5 pick the root. Hold chord buttons, then play roots (or the other way round).
- *   The buttons:  ARP perform mode, SEQ hold, PLAY / REC the chord looper (REC held: clear), SEL bass,
- *                 GLO MIDI out, HOME all notes off, SAVE, OCT- / OCT+.
- *                 FX, ENV, LFO, EDIT held: K1..K4 edit that page of the sound.
+ *   The buttons:  FX, ENV, LFO, EDIT, ARP, SEQ, SEL, GLO, SAVE: one tap enters that page (K1..K4 edit it), another
+ *                 tap or HOME goes back to PLAY. SAVE on its page stores. PLAY / REC the chord looper (REC held:
+ *                 clear), HOME on PLAY all notes off, OCT- / OCT+.
  *   The encoders: SELECT key (off, C .. B), ALGO voicing, PRESET sound; K1 tempo, K2 rate, K3 tone, K4 space.
  *
  * Part of the unity build (device/unity.c, host/plat_host.c), after the platform: gfx.c and announce.c are in
@@ -30,19 +30,26 @@ static const char *const KEY_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "
 static const char *const DIV_NAME[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
 
 /* the knob pages: K1..K4 under each */
-enum { PG_MAIN, PG_FX, PG_ENV, PG_LFO, PG_EDIT, NPG };
-static const char *const PAGE_NAME[NPG] = {"PLAY", "FX", "ENV", "LFO", "EDIT"};
+enum { PG_MAIN, PG_FX, PG_ENV, PG_LFO, PG_EDIT, PG_ARP, PG_SEQ, PG_KEY, PG_GLO, PG_SAVE, NPG };
+static const char *const PAGE_NAME[NPG] = {"PLAY", "FX", "ENV", "LFO", "EDIT", "ARP", "SEQ", "KEY", "GLOBAL", "SAVE"};
 static const char *const KNOB_NAME[NPG][4] = {
     {"TEMPO", "RATE", "TONE", "SPACE"},
     {"CHORUS", "DELAY", "REVERB", "BASS"},
     {"ATTACK", "DECAY", "SUSTAIN", "RELEASE"},
     {"VIBRATO", "WOBBLE", "LFO RATE", "LEVEL"},
     {"CUTOFF", "RESO", "ENV AMT", "COLOUR"},
+    {"MODE", "RATE", "GATE", "HOLD"},
+    {"TEMPO", "SWING", "LENGTH", "CLICK"},
+    {"KEY", "VOICING", "BASS", "BASS LVL"},
+    {"MIDI OUT", "MIDI CH", "TONE", "SPACE"},
+    {"SOUND", "", "", "RESET"},
 };
 
 /* ------------------------------------------------------------------ audio --- */
 static void midi_hook(uint8_t st, uint8_t d1, uint8_t d2)   /* the engine's notes, out to USB (the render) */
 {
+    if (st < 0xF0u)                      /* from GLOBAL's channel: the chords on it, the bass on the next */
+        st = (uint8_t)((st & 0xF0u) | (((st & 15u) + fl_params.midi_ch) & 15u));
     plat_midi_send((uint32_t)(st >> 4) | (uint32_t)st << 8 | (uint32_t)d1 << 16 | (uint32_t)d2 << 24, TO_USB);
 }
 
@@ -73,10 +80,16 @@ static void settings_defaults(void)
     fl_defaults(&set.p);
 }
 
+#define SET_SIZE_02 ((int)__builtin_offsetof(settings_t, p.click))   /* 0.1 / 0.2 saves end there */
+
 static void settings_load(void)
 {
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC ||
-        !fl_params_valid(&set.p))
+    int n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    if (n == SET_SIZE_02)                /* an older save: what came after, as new */
+        memset((uint8_t *)&set + SET_SIZE_02, 0, sizeof set - (uint32_t)SET_SIZE_02);
+    else if (n != (int)sizeof set)
+        n = -1;
+    if (n < 0 || set.magic != SET_MAGIC || !fl_params_valid(&set.p))
         settings_defaults();
     fl_params = set.p;
 }
@@ -103,6 +116,7 @@ static struct {
     uint8_t rec_down;                    /* REC held and not acted on yet */
     uint32_t enc_t[NE];                  /* the last turn: fast turns step further */
     uint8_t page;                        /* the page on screen (PG_*): a page button enters it, again or HOME leaves */
+    int32_t reset;                       /* SAVE's K4: 0..100, a sound back to the factory at 100 */
     uint32_t serial;                     /* the engine's chord, as last drawn */
     uint32_t loop_drawn;
     uint8_t redraw;
@@ -219,16 +233,38 @@ static void speak(void)
 
 static int page_now(void) { return ui.page; }
 
-static const uint8_t PAGE_BTN[NPG] = {B_HOME, B_FX, B_ENV, B_LFO, B_EDIT};   /* each page's button */
+static const uint8_t PAGE_BTN[NPG] = {B_HOME, B_FX, B_ENV, B_LFO, B_EDIT, B_ARP, B_SEQ, B_SEL, B_GLO, B_SAVE};
 
 static void page_enter(int pg)           /* a page button: its page, or back to PLAY when it is already up */
 {
     ui.page = (uint8_t)(ui.page == pg ? PG_MAIN : pg);
+    ui.reset = 0;
     ui.redraw = 1;
     app_say(PAGE_NAME[ui.page], "");
 }
 
-static uint8_t *knob_ref(int page, int k)   /* the 0..127 byte a knob edits (MAIN's are handled apart) */
+static void save_all(void)
+{
+    set.magic = SET_MAGIC;
+    if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
+        set_dirty = 0;
+        app_say("SAVED", "");
+    } else {
+        app_say("SAVE", "FAILED");
+    }
+}
+
+static int sound_changed(int i)          /* a sound edited away from the factory's */
+{
+    const uint8_t *a = (const uint8_t *)&set.p.sound[i], *b = (const uint8_t *)&FL_FACTORY[i];
+    uint32_t j;
+    for (j = 0; j < sizeof(fl_sound_t); j++)
+        if (a[j] != b[j])
+            return 1;
+    return 0;
+}
+
+static uint8_t *knob_ref(int page, int k)   /* the 0..127 byte a knob edits, on the sound's pages */
 {
     fl_sound_t *s = &set.p.sound[set.p.preset];
     switch (page) {
@@ -236,45 +272,166 @@ static uint8_t *knob_ref(int page, int k)   /* the 0..127 byte a knob edits (MAI
     case PG_ENV: return k == 0 ? &s->attack : k == 1 ? &s->decay : k == 2 ? &s->sustain : &s->release;
     case PG_LFO: return k == 0 ? &s->vib : k == 1 ? &s->lfo_filter : k == 2 ? &s->lfo_rate : &s->level;
     case PG_EDIT: return k == 0 ? &s->cutoff : k == 1 ? &s->reso : k == 2 ? &s->env_amt : &s->detune;
+    case PG_ARP: return k == 2 ? &set.p.gate : 0;
+    case PG_SEQ: return k == 1 ? &set.p.swing : k == 3 ? &set.p.click : 0;
+    case PG_KEY: return k == 3 ? &set.p.bass_level : 0;
+    case PG_GLO: return k == 3 ? &set.p.space : 0;
     default: return 0;
     }
 }
 
-static int32_t knob_value(int page, int k)
+static const char *const BASS_NAME[3] = {"OFF", "ROOT", "PULSE"};
+
+/* a knob's value as its dial shows it: 0..1 and a text */
+static float knob_get(int pg, int k, char *t)
 {
-    if (page == PG_MAIN)
-        return k == 0 ? set.p.bpm : k == 1 ? set.p.rate : k == 2 ? set.p.tone : set.p.space;
-    return *knob_ref(page, k);
+    uint8_t *v = knob_ref(pg, k);
+    t[0] = 0;
+    if (v) {
+        if (pg == PG_ARP && !*v)
+            text_cat(t, "AUTO");
+        else if ((pg == PG_SEQ && k == 3) && !*v)
+            text_cat(t, "OFF");
+        else
+            int_text(*v, t);
+        return (float)*v / 127.0f;
+    }
+    switch (pg * 4 + k) {
+    case PG_MAIN * 4 + 0:
+    case PG_SEQ * 4 + 0:
+        int_text(set.p.bpm, t);
+        return (float)(set.p.bpm - 40) / 200.0f;
+    case PG_MAIN * 4 + 1:
+    case PG_ARP * 4 + 1:
+        rate_text(t);
+        return (float)set.p.rate / 127.0f;
+    case PG_MAIN * 4 + 2:
+    case PG_GLO * 4 + 2:
+        int_text(set.p.tone, t);
+        return (float)(set.p.tone + 64) / 127.0f;
+    case PG_MAIN * 4 + 3:
+        int_text(set.p.space, t);
+        return (float)set.p.space / 127.0f;
+    case PG_ARP * 4 + 0:
+        int_text(set.p.perf + 1, t);
+        return (float)set.p.perf / (float)(FL_NPERF - 1);
+    case PG_ARP * 4 + 3:
+        text_cat(t, set.p.hold ? "ON" : "OFF");
+        return set.p.hold ? 1.0f : 0.0f;
+    case PG_SEQ * 4 + 2:
+        text_cat(t, set.p.loop_len ? FL_LOOP_LEN_NAME[set.p.loop_len] : "FREE");
+        if (set.p.loop_len)
+            t[1] = 0;                    /* the bars: "1", "2", "4", "8" */
+        return (float)set.p.loop_len / 4.0f;
+    case PG_KEY * 4 + 0:
+        key_text(t);
+        return (float)(set.p.key + 1) / 12.0f;
+    case PG_KEY * 4 + 1:
+        int_text(set.p.voicing + 1, t);
+        return (float)set.p.voicing / (float)(FL_NVOICING - 1);
+    case PG_KEY * 4 + 2:
+        text_cat(t, BASS_NAME[set.p.bass]);
+        return (float)set.p.bass / 2.0f;
+    case PG_GLO * 4 + 0:
+        text_cat(t, set.p.midi_out ? "ON" : "OFF");
+        return set.p.midi_out ? 1.0f : 0.0f;
+    case PG_GLO * 4 + 1:
+        int_text(set.p.midi_ch + 1, t);
+        return (float)set.p.midi_ch / 15.0f;
+    case PG_SAVE * 4 + 0:
+        int_text(set.p.preset + 1, t);
+        return (float)set.p.preset / (float)(FL_NPRESETS - 1);
+    case PG_SAVE * 4 + 3:
+        int_text(ui.reset, t);
+        text_cat(t, "%");
+        return (float)ui.reset / 100.0f;
+    default:
+        return -1.0f;                    /* no knob here */
+    }
 }
 
 static void knob_turn(int page, int k, int32_t d)
 {
-    char t[12];
-    if (page == PG_MAIN) {
-        switch (k) {
-        case 0:
-            set.p.bpm = (uint8_t)clamp(set.p.bpm + d, 40, 240);
-            say_int("TEMPO", set.p.bpm);
-            break;
-        case 1:
-            set.p.rate = (uint8_t)clamp(set.p.rate + d, 0, 127);
-            rate_text(t);
-            app_say("RATE", t);
-            break;
-        case 2:
-            set.p.tone = (int8_t)clamp(set.p.tone + d, -64, 63);
-            say_int("TONE", set.p.tone);
-            break;
-        default:
-            set.p.space = (uint8_t)clamp(set.p.space + d, 0, 127);
-            say_int("SPACE", set.p.space);
-            break;
-        }
-    } else {
-        uint8_t *v = knob_ref(page, k);
+    char t[16];
+    int32_t one = d > 0 ? 1 : -1;        /* a choice moves one at a time, however fast */
+    uint8_t *v = knob_ref(page, k);
+    if (v) {
         *v = (uint8_t)clamp(*v + d, 0, 127);
-        say_int(KNOB_NAME[page][k], *v);
+        knob_get(page, k, t);
+        app_say(KNOB_NAME[page][k], t);
+        touch_setting();
+        return;
     }
+    switch (page * 4 + k) {
+    case PG_MAIN * 4 + 0:
+    case PG_SEQ * 4 + 0:
+        set.p.bpm = (uint8_t)clamp(set.p.bpm + d, 40, 240);
+        break;
+    case PG_MAIN * 4 + 1:
+    case PG_ARP * 4 + 1:
+        set.p.rate = (uint8_t)clamp(set.p.rate + d, 0, 127);
+        break;
+    case PG_MAIN * 4 + 2:
+    case PG_GLO * 4 + 2:
+        set.p.tone = (int8_t)clamp(set.p.tone + d, -64, 63);
+        break;
+    case PG_MAIN * 4 + 3:
+        set.p.space = (uint8_t)clamp(set.p.space + d, 0, 127);
+        break;
+    case PG_ARP * 4 + 0:
+        set.p.perf = (uint8_t)clamp(set.p.perf + one, 0, FL_NPERF - 1);
+        app_say("MODE", FL_PERF_NAME[set.p.perf]);
+        touch_setting();
+        return;
+    case PG_ARP * 4 + 3:
+        set.p.hold = d > 0;
+        if (!set.p.hold)
+            fl_post(FL_EV_HOLD_OFF, 0, 0);
+        break;
+    case PG_SEQ * 4 + 2:
+        set.p.loop_len = (uint8_t)clamp(set.p.loop_len + one, 0, 4);
+        app_say("LENGTH", FL_LOOP_LEN_NAME[set.p.loop_len]);
+        touch_setting();
+        return;
+    case PG_KEY * 4 + 0:
+        set.p.key = (int8_t)clamp(set.p.key + one, -1, 11);
+        break;
+    case PG_KEY * 4 + 1:
+        set.p.voicing = (uint8_t)clamp(set.p.voicing + one, 0, FL_NVOICING - 1);
+        app_say("VOICING", FL_VOICING_NAME[set.p.voicing]);
+        touch_setting();
+        return;
+    case PG_KEY * 4 + 2:
+        set.p.bass = (uint8_t)clamp(set.p.bass + one, 0, 2);
+        break;
+    case PG_GLO * 4 + 0:
+        set.p.midi_out = d > 0;
+        break;
+    case PG_GLO * 4 + 1:
+        set.p.midi_ch = (uint8_t)clamp(set.p.midi_ch + one, 0, 15);
+        break;
+    case PG_SAVE * 4 + 0:
+        set.p.preset = (uint8_t)clamp(set.p.preset + one, 0, FL_NPRESETS - 1);
+        ui.reset = 0;
+        app_say("SOUND", FL_PRESET_NAME[set.p.preset]);
+        touch_setting();
+        return;
+    case PG_SAVE * 4 + 3:                /* turned all the way: the sound as it came */
+        ui.reset = clamp(ui.reset + d * 4, 0, 100);
+        if (ui.reset >= 100) {
+            set.p.sound[set.p.preset] = FL_FACTORY[set.p.preset];
+            ui.reset = 0;
+            touch_setting();
+            app_say("RESET", FL_PRESET_NAME[set.p.preset]);
+        } else {
+            ui.redraw = 1;
+        }
+        return;
+    default:
+        return;                          /* no knob here */
+    }
+    knob_get(page, k, t);
+    app_say(KNOB_NAME[page][k], t);
     touch_setting();
 }
 
@@ -316,16 +473,10 @@ static void button_press(uint32_t k)
     char t[8];
     switch (k) {
     case B_ARP:
-        set.p.perf = (uint8_t)((set.p.perf + 1u) % FL_NPERF);
-        touch_setting();
-        app_say("MODE", FL_PERF_NAME[set.p.perf]);
+        page_enter(PG_ARP);
         break;
     case B_SEQ:
-        set.p.hold ^= 1u;
-        touch_setting();
-        if (!set.p.hold)
-            fl_post(FL_EV_HOLD_OFF, 0, 0);
-        app_say("HOLD", set.p.hold ? "ON" : "OFF");
+        page_enter(PG_SEQ);
         break;
     case B_PLAY:
         fl_post(FL_EV_LOOP_PLAY, 0, 0);
@@ -336,20 +487,14 @@ static void button_press(uint32_t k)
         ui.rec_down = 1;
         break;
     case B_SEL:
-        set.p.bass = (uint8_t)((set.p.bass + 1u) % 3u);
-        touch_setting();
-        app_say("BASS", set.p.bass == 0 ? "OFF" : set.p.bass == 1 ? "ROOT" : "PULSE");
+        page_enter(PG_KEY);
         break;
     case B_GLO:
-        set.p.midi_out ^= 1u;
-        touch_setting();
-        app_say("MIDI OUT", set.p.midi_out ? "ON" : "OFF");
+        page_enter(PG_GLO);
         break;
     case B_HOME:                         /* back to PLAY; on PLAY, all notes off */
         if (ui.page != PG_MAIN) {
-            ui.page = PG_MAIN;
-            ui.redraw = 1;
-            app_say(PAGE_NAME[PG_MAIN], "");
+            page_enter(PG_MAIN);
         } else {
             fl_post(FL_EV_PANIC, 0, 0);
             app_say("ALL", "NOTES OFF");
@@ -367,13 +512,12 @@ static void button_press(uint32_t k)
     case B_EDIT:
         page_enter(PG_EDIT);
         break;
-    case B_SAVE:
-        set.magic = SET_MAGIC;
-        if (plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0) {
-            set_dirty = 0;
-            app_say("SAVED", "");
+    case B_SAVE:                         /* its page; on it, SAVE again stores (and goes back to PLAY) */
+        if (ui.page == PG_SAVE) {
+            page_enter(PG_MAIN);
+            save_all();
         } else {
-            app_say("SAVE", "FAILED");
+            page_enter(PG_SAVE);
         }
         break;
     case B_OCTDN:
@@ -469,12 +613,15 @@ static void input(void)
         ui.redraw = 1;
     ui.keys = keys;
     {
-        uint32_t lit = (set_dirty ? 1u << B_SAVE : 0u) | (set.p.hold ? 1u << B_SEQ : 0u) |
-                       (set.p.perf != FL_PERF_CHORD ? 1u << B_ARP : 0u) | (set.p.bass ? 1u << B_SEL : 0u) |
-                       (set.p.midi_out ? 1u << B_GLO : 0u) | (fl_view.loop_state == 1 ? 1u << B_REC : 0u) |
-                       (fl_view.loop_state == 2 ? LED_PLAY_GREEN : 0u) | (btn & ~(1u << B_PLAY)) |
-                       (ui.page != PG_MAIN ? 1u << PAGE_BTN[ui.page] : 0u);   /* the page's button stays lit */
+        /* lit: the page's button, what is held, the looper; half lit: what is on (an arp, hold, the click, the
+         * bass, MIDI out, changes to save) */
+        uint32_t lit = (fl_view.loop_state == 1 ? 1u << B_REC : 0u) | (fl_view.loop_state == 2 ? LED_PLAY_GREEN : 0u) |
+                       (btn & ~(1u << B_PLAY)) | (ui.page != PG_MAIN ? 1u << PAGE_BTN[ui.page] : 0u);
+        uint32_t half = (set_dirty ? 1u << B_SAVE : 0u) | (set.p.click ? 1u << B_SEQ : 0u) |
+                        (set.p.perf != FL_PERF_CHORD || set.p.hold ? 1u << B_ARP : 0u) |
+                        (set.p.bass ? 1u << B_SEL : 0u) | (set.p.midi_out ? 1u << B_GLO : 0u);
         plat_lights(lit, keys, 0, MOD_MASK, 1);   /* the chord buttons glow: where they are, in the dark */
+        plat_lights_mid(half, 0);
     }
 }
 
@@ -495,7 +642,10 @@ void app_input_only(void) { input(); }
 #define G_TEXT RGB(140, 140, 152)
 #define G_RED RGB(240, 60, 60)
 static const uint16_t KCOL[4] = {K_BLUE, K_GREEN, K_WHITE, K_ORANGE};
-static const uint16_t PAGE_COL[NPG] = {K_WHITE, K_BLUE, K_GREEN, K_ORANGE, RGB(190, 120, 255)};
+#define K_PURPLE RGB(190, 120, 255)
+#define K_YELLOW RGB(250, 210, 60)
+static const uint16_t PAGE_COL[NPG] = {K_WHITE, K_BLUE, K_GREEN, K_ORANGE, K_PURPLE,
+                                       K_GREEN, K_BLUE, K_YELLOW, K_WHITE, K_ORANGE};
 #define PI_F 3.14159265f
 
 static void note_text(int note, char *b)
@@ -548,22 +698,6 @@ static void line2(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)   
 static void text_mid(int32_t cx, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
 {
     cv_text(cx - text_w(f, s) / 2, y, f, s, c);
-}
-
-static float knob_norm(int pg, int k)    /* a knob's value, 0..1, for its dial */
-{
-    if (pg == PG_MAIN)
-        return k == 0 ? (float)(set.p.bpm - 40) / 200.0f : k == 1 ? (float)set.p.rate / 127.0f
-               : k == 2 ? (float)(set.p.tone + 64) / 127.0f : (float)set.p.space / 127.0f;
-    return (float)knob_value(pg, k) / 127.0f;
-}
-
-static void knob_text(int pg, int k, char *t)
-{
-    if (pg == PG_MAIN && k == 1)
-        rate_text(t);
-    else
-        int_text(knob_value(pg, k), t);
 }
 
 /* ---- the bar ---- */
@@ -863,6 +997,286 @@ static void draw_fx(void)
     cv_blit(0, 24);
 }
 
+
+/* ---- ARP: how the chord is played, 16 steps on a piano roll ---- */
+static void draw_arp(void)
+{
+    static const uint8_t DEMO[4] = {60, 64, 67, 71};   /* (with no chord: Cmaj7) */
+    uint8_t notes[FL_MAX_CHORD * 2];
+    int n = 0, i, rows, perf = set.p.perf;
+    const int32_t gx = 8, gy = 24, gw = 224, gh = 96, cw = 14;
+    float gate = set.p.gate ? 0.05f + (float)set.p.gate * (0.9f / 127.0f) : perf == FL_PERF_PATTERN ? 0.8f : 0.6f;
+    float sw = (float)set.p.swing * (0.4f / 127.0f);
+    char t[16];
+    uint32_t rnd = 12345u;
+    for (i = 0; i < fl_view.nnotes; i++)
+        notes[n++] = fl_view.notes[i];
+    if (!n)
+        for (i = 0; i < 4; i++)
+            notes[n++] = DEMO[i];
+    rows = n;
+    if (perf >= FL_PERF_UP && perf <= FL_PERF_RANDOM) {   /* the arps run over two octaves */
+        for (i = 0; i < rows; i++)
+            notes[n++] = (uint8_t)(notes[i] + 12);
+        rows = n;
+    }
+    cv_begin(240, 144, C_BLACK);
+    i = cv_text(6, 0, &FONT_B, FL_PERF_NAME[perf], K_BLUE);
+    rate_text(t);
+    if (perf != FL_PERF_CHORD)
+        cv_text(i + 10, 0, &FONT_B, t, K_GREEN);
+    if (set.p.hold) {
+        int32_t w = text_w(&FONT_XS, "HOLD");
+        cv_rect(232 - w - 8, 1, w + 8, 16, K_ORANGE);
+        cv_text(232 - w - 4, 1, &FONT_XS, "HOLD", C_BLACK);
+    }
+    for (i = 0; i <= 16; i++)            /* the grid: beats brighter */
+        cv_rect(gx + i * cw, gy, 1, gh, (i & 3) ? G_DIM : G_LINE);
+    {
+        int32_t rh = gh / rows, step, s0 = -1, ai = 0, dir = 1;
+        if (rh > 14)
+            rh = 14;
+        if (perf == FL_PERF_DOWN) {
+            ai = rows - 1;
+            dir = -1;
+        }
+        for (step = 0; step < 16; step++) {
+            int32_t x = gx + step * cw + 1 + ((step & 1) ? (int32_t)(sw * (float)cw) : 0);
+            int32_t w = (int32_t)(gate * (float)cw);
+            if (w < 2)
+                w = 2;
+            switch (perf) {
+            case FL_PERF_CHORD:
+            case FL_PERF_STRUM:
+                if (step == 0)
+                    for (i = 0; i < rows; i++) {
+                        int32_t off = perf == FL_PERF_STRUM ? i * (2 + set.p.rate / 16) : 0;
+                        cv_rect(gx + 1 + off, gy + gh - (i + 1) * rh + 1, gw - 2 - off, rh - 2, K_WHITE);
+                    }
+                break;
+            case FL_PERF_PATTERN:
+                if (FL_PATTERNS[set.p.rate * 8 / 128] >> step & 1u)
+                    for (i = 0; i < rows; i++)
+                        cv_rect(x, gy + gh - (i + 1) * rh + 1, w, rh - 2, K_WHITE);
+                break;
+            default:
+                cv_rect(x, gy + gh - (ai + 1) * rh + 1, w, rh - 2, K_WHITE);
+                if (perf == FL_PERF_RANDOM) {
+                    rnd = rnd * 1103515245u + 12345u;
+                    ai = (int32_t)((rnd >> 16) % (uint32_t)rows);
+                } else if (perf == FL_PERF_UPDOWN) {
+                    if (rows > 1) {
+                        if (ai + dir < 0 || ai + dir >= rows)
+                            dir = -dir;
+                        ai += dir;
+                    }
+                } else {
+                    ai = (ai + dir + rows) % rows;
+                }
+                break;
+            }
+            (void)s0;
+        }
+    }
+    if (perf >= FL_PERF_UP && fl_view.nnotes) {   /* where it is */
+        int32_t st = (int32_t)((fl_view.step + 15u) & 15u);
+        cv_rect(gx + st * cw, gy + gh + 3, cw, 3, K_GREEN);
+    }
+    cv_text(6, 128, &FONT_XS, fl_view.nnotes ? (const char *)fl_view.name : "Cmaj7 (play a chord)", G_TEXT);
+    cv_blit(0, 24);
+}
+
+/* ---- SEQ: the clock and the looper ---- */
+static void draw_seq(void)
+{
+    static const uint8_t BARS[5] = {0, 1, 2, 4, 8};
+    char t[16];
+    int32_t i, x, beat;
+    uint32_t st = fl_view.loop_state;
+    float sw = (float)set.p.swing * (0.4f / 127.0f), pos;
+    cv_begin(240, 144, C_BLACK);
+    int_text(set.p.bpm, t);
+    x = cv_text(6, 0, &FONT_L, t, K_BLUE);
+    cv_text(x + 6, 10, &FONT_XS, "BPM", G_TEXT);
+    /* where the beat is: the loop's when it plays, else the clock's */
+    if (st == 2 && fl_view.loop_beats)
+        pos = (float)fl_view.loop_pos / 1024.0f * (float)fl_view.loop_beats;
+    else
+        pos = (float)(plat_ms() % 600000u) * (float)set.p.bpm / 60000.0f;
+    beat = (int32_t)pos;
+    for (i = 0; i < 4; i++) {            /* the click: four beats, the first higher */
+        int on = (beat & 3) == i && pos - (float)beat < 0.3f;
+        int32_t cx = 150 + i * 22;
+        if (set.p.click)
+            disc(cx, 14, i ? 6 : 8, on ? K_ORANGE : RGB(90, 50, 30));
+        else
+            ring(cx, 14, i ? 6 : 8, G_LINE);
+    }
+    cv_text(6, 34, &FONT_XS, "SWING", G_TEXT);
+    for (i = 0; i < 8; i++) {            /* eighths: the off ones late by the swing */
+        int32_t cx = 66 + i * 21 + ((i & 1) ? (int32_t)(sw * 21.0f) : 0);
+        cv_rect(66 + i * 21, 48, 1, 4, G_LINE);
+        disc(cx, 40, (i & 1) ? 3 : 4, K_GREEN);
+    }
+    /* the loop: its bars, filled as it plays */
+    {
+        int32_t bars = set.p.loop_len ? BARS[set.p.loop_len] : (fl_view.loop_beats + 3) / 4;
+        int32_t y = 70, w, gap = 4;
+        const char *state = st == 1 ? "REC" : st == 2 ? "PLAY" : st == 3 ? "STOP" : "EMPTY";
+        x = cv_text(6, 112, &FONT_XS, "LOOP", G_TEXT);
+        x = cv_text(x + 6, 112, &FONT_XS, state, st == 1 ? G_RED : st == 2 ? K_GREEN : K_WHITE);
+        t[0] = 0;
+        if (!set.p.loop_len)
+            text_cat(t, "FREE LENGTH");
+        else
+            text_cat(t, FL_LOOP_LEN_NAME[set.p.loop_len]);
+        cv_text(234 - text_w(&FONT_XS, t), 112, &FONT_XS, t, K_WHITE);
+        if (bars < 1)
+            bars = 1;
+        w = (228 - gap * (bars - 1)) / bars;
+        for (i = 0; i < bars; i++) {
+            int32_t bx = 6 + i * (w + gap);
+            int32_t b;
+            cv_rect(bx, y, w, 30, G_DIM);
+            cv_rect(bx, y, w, 2, set.p.loop_len ? K_WHITE : G_LINE);
+            for (b = 1; b < 4; b++)      /* the beats */
+                cv_rect(bx + b * w / 4, y + 22, 1, 8, G_LINE);
+        }
+        if (st == 2) {
+            int32_t px = 6 + (int32_t)((float)fl_view.loop_pos / 1024.0f * 228.0f);
+            cv_rect(px, y, 2, 30, K_WHITE);
+        } else if (st == 1) {
+            cv_rect(6, y + 12, 6, 6, G_RED);
+        }
+        cv_text(6, 128, &FONT_XS, "REC: RECORD   PLAY: PLAY / STOP", G_LINE);
+    }
+    cv_blit(0, 24);
+}
+
+/* ---- KEY (SEL): the key's chords, the voicing, the bass ---- */
+static void draw_key(void)
+{
+    static const char *const DEG[7] = {"I", "ii", "iii", "IV", "V", "vi", "vii"};
+    static const uint8_t STEP[7] = {0, 2, 4, 5, 7, 9, 11};
+    char t[24];
+    int32_t i, x;
+    cv_begin(240, 144, C_BLACK);
+    if (set.p.key < 0) {
+        cv_text(6, 0, &FONT_L, "Key off", K_BLUE);
+        cv_text(6, 40, &FONT_XS, "THE CHORD BUTTONS SAY IT ALL", G_TEXT);
+    } else {
+        t[0] = 0;
+        text_cat(t, KEY_NAME[set.p.key]);
+        text_cat(t, " major");
+        cv_text(6, 0, &FONT_L, t, K_BLUE);
+        for (i = 0; i < 7; i++) {        /* each degree's chord, as a root alone plays it */
+            char nm[16];
+            int32_t cx = 20 + i * 33;
+            fl_chord_name(0, (set.p.key + STEP[i]) % 12, set.p.key, nm);
+            text_mid(cx, 36, &FONT_XS, DEG[i], G_TEXT);
+            text_mid(cx, 52, &FONT_XS, nm, K_WHITE);
+        }
+    }
+    /* the voicing: a C triad, voiced, on a little staff */
+    {
+        static const int8_t TRIAD[3] = {0, 4, 7};
+        uint8_t out[FL_MAX_CHORD];
+        int n = fl_voice_chord(TRIAD, 3, 0, 62, set.p.voicing, 0, 0, out);
+        for (i = 0; i < 5; i++)
+            cv_rect(6, 80 + i * 7, 110, 1, G_LINE);
+        for (i = 0; i < n; i++) {
+            int32_t y = 112 - (int32_t)(out[i] - 48) * 2;
+            disc(30 + i * 22, y, 4, K_GREEN);
+        }
+        cv_text(6, 124, &FONT_XS, "VOICING", G_TEXT);
+        cv_text(66, 124, &FONT_XS, FL_VOICING_NAME[set.p.voicing], K_GREEN);
+    }
+    /* the bass: its mode, its level */
+    {
+        x = cv_text(130, 76, &FONT_XS, "BASS", G_TEXT);
+        cv_text(x + 6, 76, &FONT_XS, BASS_NAME[set.p.bass], K_WHITE);
+        for (i = 0; i < 8; i++) {        /* how it plays: held, or pulsing root / octave */
+            int32_t bx = 130 + i * 13, up = set.p.bass == 2 && (i & 1);
+            if (set.p.bass == 1)
+                cv_rect(130, 104, 100, 4, K_WHITE);
+            else if (set.p.bass == 2)
+                cv_rect(bx, up ? 96 : 104, 10, 4, K_WHITE);
+        }
+        if (!set.p.bass)
+            cv_rect(130, 104, 100, 1, G_LINE);
+        cv_rect(130, 128, 100, 4, G_DIM);
+        cv_rect(130, 128, set.p.bass_level * 100 / 127, 4, K_ORANGE);
+    }
+    cv_blit(0, 24);
+}
+
+/* ---- GLOBAL (GLO): MIDI, the overall tone and space, the version ---- */
+static void draw_glo(void)
+{
+    char t[24];
+    int32_t i, x;
+    cv_begin(240, 144, C_BLACK);
+    x = cv_text(6, 0, &FONT_L, "MIDI", G_TEXT);
+    cv_text(x + 10, 0, &FONT_L, set.p.midi_out ? "out on" : "out off", set.p.midi_out ? K_BLUE : G_LINE);
+    cv_text(6, 34, &FONT_XS, "CHANNEL", G_TEXT);
+    for (i = 0; i < 16; i++) {           /* the 16 channels: the one in use */
+        int32_t bx = 6 + i * 14;
+        int on = i == set.p.midi_ch;
+        cv_rect(bx, 52, 12, 16, on ? K_GREEN : G_DIM);
+        if (on) {
+            int_text(i + 1, t);
+            text_mid(bx + 6, 53, &FONT_XS, t, C_BLACK);
+        }
+    }
+    cv_text(6, 72, &FONT_XS, "TONE", G_TEXT);
+    cv_rect(60, 79, 170, 2, G_DIM);
+    cv_rect(144, 74, 1, 12, G_LINE);
+    disc(60 + (set.p.tone + 64) * 170 / 127, 80, 5, K_WHITE);
+    cv_text(6, 92, &FONT_XS, "SPACE", G_TEXT);
+    cv_rect(60, 98, 170, 4, G_DIM);
+    cv_rect(60, 98, set.p.space * 170 / 127, 4, K_ORANGE);
+    t[0] = 0;
+    text_cat(t, APP_NAME " v" FLORA_VERSION);
+    cv_text(6, 124, &FONT_XS, t, K_WHITE);
+    int_text((set.p.midi_ch + 1) % 16 + 1, t);   /* the bass's channel */
+    {
+        char b[24] = "BASS CH ";
+        text_cat(b, t);
+        text_cat(b, "  IN: ANY");
+        cv_text(234 - text_w(&FONT_XS, b), 124, &FONT_XS, b, G_LINE);
+    }
+    cv_blit(0, 24);
+}
+
+/* ---- SAVE: the eight sounds, which are changed, and the way back to the factory ---- */
+static void draw_save(void)
+{
+    int32_t i;
+    cv_begin(240, 144, C_BLACK);
+    cv_text(6, 0, &FONT_XS, set_dirty ? "CHANGES NOT SAVED" : "ALL SAVED", set_dirty ? K_ORANGE : K_GREEN);
+    cv_text(234 - text_w(&FONT_XS, "v" FLORA_VERSION), 0, &FONT_XS, "v" FLORA_VERSION, G_LINE);
+    for (i = 0; i < FL_NPRESETS; i++) {  /* two columns of four */
+        int32_t x = 6 + (i / 4) * 116, y = 22 + (i % 4) * 22;
+        int cur = i == set.p.preset;
+        char nm[4];
+        if (cur)
+            cv_rect(x - 2, y - 1, 112, 20, K_BLUE);
+        int_text(i + 1, nm);
+        cv_text(x + 2, y, &FONT_XS, nm, cur ? C_BLACK : G_TEXT);
+        cv_text(x + 16, y, &FONT_XS, FL_PRESET_NAME[i], cur ? C_BLACK : K_WHITE);
+        if (sound_changed(i))            /* edited: a dot */
+            disc(x + 102, y + 9, 3, cur ? C_BLACK : K_ORANGE);
+    }
+    if (ui.reset) {                      /* K4 on its way to the factory sound */
+        cv_rect(6, 114, 228, 4, G_DIM);
+        cv_rect(6, 114, ui.reset * 228 / 100, 4, K_ORANGE);
+        cv_text(6, 124, &FONT_XS, "KEEP TURNING K4: FACTORY SOUND", K_ORANGE);
+    } else {
+        cv_text(6, 124, &FONT_XS, "SAVE: STORE   HOME: BACK", G_TEXT);
+    }
+    cv_blit(0, 24);
+}
+
 /* ---- the dials: K1..K4, each in its colour, the value inside ---- */
 static void dial(int32_t cx, int32_t cy, float v, uint16_t c, const char *label, const char *val)
 {
@@ -893,8 +1307,12 @@ static void draw_dials(void)
     cv_begin(240, 72, C_BLACK);
     cv_rect(0, 0, 240, 1, G_DIM);
     for (k = 0; k < 4; k++) {
-        knob_text(ui.page, k, t);
-        dial(30 + k * 60, 28, knob_norm(ui.page, k), KCOL[k], KNOB_NAME[ui.page][k], t);
+        float v = knob_get(ui.page, k, t);
+        if (v < 0.0f) {                  /* no knob here: an empty ring */
+            ring(30 + k * 60, 28, 19, G_DIM);
+            continue;
+        }
+        dial(30 + k * 60, 28, v, KCOL[k], KNOB_NAME[ui.page][k], t);
     }
     cv_blit(0, 168);
 }
@@ -906,6 +1324,11 @@ static void draw_page(void)
     case PG_ENV: draw_env(); break;
     case PG_LFO: draw_lfo(); break;
     case PG_EDIT: draw_edit(); break;
+    case PG_ARP: draw_arp(); break;
+    case PG_SEQ: draw_seq(); break;
+    case PG_KEY: draw_key(); break;
+    case PG_GLO: draw_glo(); break;
+    case PG_SAVE: draw_save(); break;
     default: draw_play(); break;
     }
 }
@@ -914,6 +1337,7 @@ void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, C_BLACK);
     ui.redraw = 1;
+    app_say(APP_NAME, "v" FLORA_VERSION);
 }
 
 void app_frame(void)
@@ -945,12 +1369,12 @@ void app_frame(void)
         draw_bar();
         draw_page();
         draw_dials();
-    } else if (ui.page == PG_MAIN && (fl_view.serial != ui.serial || fl_view.step != last_step)) {
+    } else if ((ui.page == PG_MAIN || ui.page == PG_ARP) && (fl_view.serial != ui.serial || fl_view.step != last_step)) {
         ui.serial = fl_view.serial;      /* a new chord, an arp's step */
         last_step = fl_view.step;
         ui.loop_drawn = now;
         draw_page();
-    } else if (now - ui.loop_drawn >= 50u && (ui.page == PG_FX || ui.page == PG_LFO ||
+    } else if (now - ui.loop_drawn >= 50u && (ui.page == PG_FX || ui.page == PG_LFO || ui.page == PG_SEQ ||
                                               (ui.page == PG_MAIN && fl_view.loop_state == 2))) {
         ui.loop_drawn = now;             /* the moving pictures, 20 times a second */
         draw_page();
@@ -982,8 +1406,15 @@ int app_expect(const char *what, int *got)
         *got = fl_view.nnotes ? fl_view.notes[0] : -1;
     else if (!strcmp(what, "loop"))
         *got = fl_view.loop_state;
-    else if (!strcmp(what, "page"))      /* the page on screen: 0 PLAY, 1 FX, 2 ENV, 3 LFO, 4 EDIT */
+    else if (!strcmp(what, "page"))      /* the page on screen: 0 PLAY, 1 FX, 2 ENV, 3 LFO, 4 EDIT, 5 ARP, 6 SEQ,
+                                          * 7 KEY, 8 GLOBAL, 9 SAVE */
         *got = ui.page;
+    else if (!strcmp(what, "looplen"))
+        *got = set.p.loop_len;
+    else if (!strcmp(what, "click"))
+        *got = set.p.click;
+    else if (!strcmp(what, "midich"))
+        *got = set.p.midi_ch;
     else if (!strcmp(what, "voices"))
         *got = fl_view.active_voices;
     else

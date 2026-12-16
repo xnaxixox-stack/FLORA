@@ -34,33 +34,47 @@ comunidad para firmwares del FM-1 (pantalla, teclas, LEDs, audio, MIDI, guardado
 
 ### Botones
 
+Los botones de página funcionan todos igual: **un toque entra** en la página (su LED queda encendido, la pantalla
+muestra sus parámetros y K1 a K4 pasan a editarlos); **otro toque, o HOME, vuelve a PLAY**. No hay que mantener
+nada apretado. Los botones de algo activo (arpegio o hold, metrónomo, bajo, MIDI out, cambios sin guardar) quedan
+a media luz.
+
+| Botón | Página | K1 | K2 | K3 | K4 |
+| --- | --- | --- | --- | --- | --- |
+| (ninguno) | **PLAY** | TEMPO | RATE | TONE | SPACE |
+| **FX** | FX | CHORUS | DELAY | REVERB | BASS (nivel) |
+| **ENV** | ENV | ATTACK | DECAY | SUSTAIN | RELEASE |
+| **LFO** | LFO | VIBRATO | WOBBLE | LFO RATE | LEVEL |
+| **EDIT** | EDIT | CUTOFF | RESO | ENV AMT | COLOUR |
+| **ARP** | ARP | MODE: CHORD, STRUM, ARP UP, ARP DOWN, ARP U/D, ARP RND, PATTERN | RATE | GATE: largo de las notas (AUTO o 1 a 127) | HOLD: el acorde sigue al soltar |
+| **SEQ** | SEQ | TEMPO | SWING | LENGTH del loop: FREE, 1, 2, 4, 8 compases | CLICK: metrónomo (0 apagado) |
+| **SEL** | KEY | KEY: OFF, C … B | VOICING | BASS: OFF, ROOT, PULSE | BASS LVL |
+| **GLO** | GLOBAL | MIDI OUT | MIDI CH (los acordes; el bajo sale por el siguiente) | TONE | SPACE |
+| **SAVE** | SAVE | SOUND | | | RESET: girar hasta el final devuelve el sonido a fábrica |
+
+En la página **SAVE**, la lista marca con un punto los sonidos que editaste. **SAVE otra vez guarda todo** (los
+ajustes y los 8 sonidos) y vuelve a PLAY; HOME sale sin guardar.
+
+Botones directos:
+
 | Botón | Qué hace |
 | --- | --- |
-| **ARP** | Modo de interpretación: CHORD → STRUM → ARP UP → ARP DOWN → ARP U/D → ARP RND → PATTERN |
-| **SEQ** | HOLD: el acorde sigue sonando al soltar, hasta el siguiente |
-| **REC** | Looper: arma la grabación, que empieza con el primer acorde. Otro REC cierra el loop (redondeado a tiempos) y lo reproduce. **REC mantenido 1 s**: borra el loop |
+| **REC** | Looper: arma la grabación, que empieza con el primer acorde. Otro REC cierra el loop (redondeado a tiempos) y lo reproduce; con un LENGTH fijo se cierra solo. **REC mantenido 1 s**: borra el loop |
 | **PLAY** | Para o reanuda el loop |
-| **SEL** | Bajo: OFF / ROOT / PULSE (fundamental y octava en corcheas) |
-| **GLO** | MIDI OUT activado o desactivado (las notas generadas salen por USB: acordes por el canal 1, bajo por el canal 2) |
 | **HOME** | En una página: vuelve a PLAY. En PLAY: apaga todas las notas (pánico) |
-| **SAVE** | Guarda todo, incluidos los 8 sonidos editados (se ilumina si hay cambios) |
 | **OCT− / OCT+** | Registro de los acordes (±2 octavas) |
-| **FX / ENV / LFO / EDIT** | Un toque entra en esa página (su LED queda encendido) y K1 a K4 pasan a editarla; otro toque, o HOME, vuelve a PLAY. No hay que mantenerlos |
 
 ### Encoders
 
-| Encoder | En PLAY | En la página FX / ENV / LFO / EDIT |
-| --- | --- | --- |
-| **SELECT** | Tonalidad: OFF, C … B | |
-| **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD | en EDIT: forma de onda / ratio FM |
-| **PRESET** | Sonido (8) | |
-| **K1** | TEMPO (40 a 240 BPM) | FX: CHORUS · ENV: ATTACK · LFO: VIBRATO · EDIT: CUTOFF |
-| **K2** | RATE: velocidad del rasgueo, división del arpegio (1/4 a 1/32, con tresillos) o patrón (1 a 8) | FX: DELAY · ENV: DECAY · LFO: WOBBLE · EDIT: RESO |
-| **K3** | TONE (brillo global) | FX: REVERB · ENV: SUSTAIN · LFO: LFO RATE · EDIT: ENV AMT |
-| **K4** | SPACE (cantidad global de efectos) | FX: BASS (nivel) · ENV: RELEASE · LFO: LEVEL · EDIT: COLOUR |
-| **MASTER** | Volumen | |
+| Encoder | Qué hace |
+| --- | --- |
+| **SELECT** | Tonalidad: OFF, C … B (atajo; también en KEY) |
+| **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD (atajo). En EDIT: forma de onda / ratio FM |
+| **PRESET** | Sonido (8) |
+| **K1 … K4** | Lo de la página (tabla de arriba) |
+| **MASTER** | Volumen |
 
-Al girar rápido, los encoders avanzan de 4 en 4.
+Al girar rápido, los encoders avanzan de 4 en 4 (las listas, como MODE o KEY, de una en una).
 
 ### Sonidos
 
@@ -92,6 +106,11 @@ Arriba, la página actual, el tempo, HOLD, el estado del loop y el nombre del so
 | **ENV** | La envolvente ADSR dibujada, cada tramo del color de su perilla |
 | **LFO** | El vibrato y el wobble animados, un punto que corre a la velocidad del LFO y el nivel |
 | **EDIT** | La curva del filtro con el cutoff, el pico de resonancia, la flecha del env amount y la forma del oscilador |
+| **ARP** | El modo y el rate, y cómo suena el acorde en 16 pasos (piano roll), con el gate y el swing |
+| **SEQ** | El tempo, el metrónomo marcando los tiempos, el swing en corcheas y los compases del loop |
+| **KEY** | La tonalidad y sus 7 acordes (I ii iii IV V vi vii), el voicing en un pentagrama y el bajo |
+| **GLOBAL** | MIDI out y su canal, el tono y el espacio, y la versión de FLORA |
+| **SAVE** | Los 8 sonidos, cuáles editaste, y la barra de RESET |
 
 Es un diseño propio, inspirado en la claridad de las pantallas de sintes como el OP-1; no usa nada de Teenage
 Engineering.
@@ -108,8 +127,20 @@ Engineering.
 | `app/host_test/` | Pruebas propias que se ejecutan en un ordenador sin fm1-base (ver abajo) |
 | `base/` | fm1-base, como submódulo fijado a un commit |
 | `build.sh`, `tests/run_tests.sh` | Compilar y probar |
-| `.github/workflows/build.yml` | Compilación del `.fwsc` en GitHub Actions |
+| `.github/workflows/build.yml` | Compilación del `.fwsc` en GitHub Actions, y las releases de cada versión |
+| `CHANGELOG.md` | Las versiones y qué cambió en cada una |
 | `app/docs/flora_demo.wav` | Demo renderizada: la progresión Fmaj7 – Em7 – Dm9 – Cmaj9 en los 8 sonidos y modos, y después el looper |
+
+## Versiones
+
+Cada versión publicada está en **Releases** (columna derecha del repo en GitHub), con su archivo listo para
+instalar: `flora-v0.3.0.fwsc`. Qué cambió en cada una está en [CHANGELOG.md](CHANGELOG.md). Para saber qué versión
+tiene tu FM-1, mira la pantalla al encender o la página GLOBAL (botón GLO). Para volver a una versión anterior,
+instala el `.fwsc` de esa versión.
+
+Para publicar una versión nueva: subir el número en `app/app.h` (`FLORA_VERSION`), añadirla arriba en
+`CHANGELOG.md`, y crear la etiqueta (`git tag v0.4.0 && git push origin v0.4.0`). GitHub Actions compila y crea la
+release solo.
 
 ## Compilar e instalar
 

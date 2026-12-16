@@ -21,6 +21,7 @@ uint32_t plat_keys(void) { return keys; }
 uint32_t plat_buttons(void) { return btns; }
 int32_t plat_enc(int r) { int32_t e = enc[r]; enc[r] = 0; return e; }
 void plat_lights(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int g) { (void)a; (void)b; (void)c; (void)d; (void)g; }
+void plat_lights_mid(uint32_t a, uint32_t b) { (void)a; (void)b; }
 int plat_midi_in(uint32_t *p, int *port) { (void)p; (void)port; return 0; }
 void plat_midi_send(uint32_t p, uint32_t to) { (void)p; (void)to; midi_out_n++; }
 int plat_store_load(uint32_t o, void *d, uint32_t max) { (void)o; if (store_len < 0 || (uint32_t)store_len > max) return -1; memcpy(d, store, (size_t)store_len); return store_len; }
@@ -218,11 +219,64 @@ int main(int argc, char **argv)
     CHECK(!strcmp((const char *)fl_view.name, "Dm"), "key mode chord '%s'", fl_view.name);
     keys = 0;
     step(300);
-    /* ARP cycles the mode; SEQ holds; OCT+ */
+    /* ARP: its page; K1 the mode, K4 hold */
     tap(B_ARP);
-    expect("perf", 1);
-    tap(B_SEQ);
+    expect("page", 5);
+    enc[EN_K1] = 1;
+    step(60);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("perf", 2);
+    enc[EN_K4] = 1;
+    step(60);
     expect("hold", 1);
+    enc[EN_K3] = 30;
+    step(60);
+    CHECK(set.p.gate == 30, "gate %d", set.p.gate);
+    keys = (1u << 5) | (1u << 16);        /* Am7, arpeggiated */
+    step(700);
+    keys = 0;
+    step(1500);
+    shot("arp");
+    enc[EN_K1] = -1;
+    step(60);
+    expect("perf", 1);
+    tap(B_ARP);
+    expect("page", 0);
+    /* SEQ: tempo, swing, length, click */
+    tap(B_SEQ);
+    expect("page", 6);
+    enc[EN_K2] = 40;
+    step(60);
+    enc[EN_K3] = 1;
+    step(60);
+    expect("looplen", 1);
+    enc[EN_K4] = 20;
+    step(60);
+    expect("click", 20);
+    step(1500);
+    shot("seq");
+    enc[EN_K3] = -1;                      /* (free length for the looper below) */
+    step(60);
+    expect("looplen", 0);
+    tap(B_SEQ);
+    expect("page", 0);
+    /* SEL: the key's page */
+    tap(B_SEL);
+    expect("page", 7);
+    step(1500);
+    shot("key");
+    tap(B_HOME);
+    /* GLO: MIDI */
+    tap(B_GLO);
+    expect("page", 8);
+    enc[EN_K2] = 1;
+    step(60);
+    expect("midich", 1);
+    step(1500);
+    shot("glo");
+    tap(B_GLO);
+    /* OCT+ */
     tap(B_OCTUP);
     expect("octave", 1);
     keys = 1u << 19;                      /* C5 */
@@ -260,9 +314,39 @@ int main(int argc, char **argv)
     btns = 0;
     step(50);
     expect("loop", 0);
-    /* SAVE, then a reboot keeps it */
+    /* a set length: the loop closes itself after a bar */
+    tap(B_SEQ);
+    enc[EN_K3] = 1;
+    step(60);
+    tap(B_SEQ);
+    tap(B_REC);
+    keys = (1u << 2) | (1u << 12);
+    step(2700);                           /* a bar at 96: 2.5 s */
+    keys = 0;
+    step(50);
+    expect("loop", 2);
+    CHECK(fl_view.loop_beats == 4, "loop beats %d", fl_view.loop_beats);
+    btns |= 1u << B_REC;
+    step(1100);
+    btns = 0;
+    step(50);
+    /* SAVE: its page first; K4 all the way: the sound as it came; SAVE again stores */
     expect("dirty", 1);
     tap(B_SAVE);
+    expect("page", 9);
+    expect("dirty", 1);
+    CHECK(store_n == 0, "stored on entering SAVE");
+    CHECK(sound_changed(set.p.preset), "the attack edit not seen");
+    enc[EN_K4] = 10;
+    step(60);
+    step(1500);
+    shot("save");
+    CHECK(sound_changed(set.p.preset), "reset too soon");
+    enc[EN_K4] = 15;
+    step(60);
+    CHECK(!sound_changed(set.p.preset), "not reset");
+    tap(B_SAVE);
+    expect("page", 0);
     expect("dirty", 0);
     CHECK(store_n == 1, "store writes %u", store_n);
     memset(&set, 0, sizeof set);
@@ -270,6 +354,14 @@ int main(int argc, char **argv)
     expect("octave", 1);
     expect("hold", 1);
     expect("key", 0);
+    expect("midich", 1);
+    /* a 0.2 save (shorter): loads, the new settings as new */
+    store_len = SET_SIZE_02;
+    memset(&set, 0, sizeof set);
+    app_init();
+    expect("octave", 1);
+    expect("click", 0);
+    expect("midich", 0);
     printf("screen strips drawn: %u, last said: %s\n", draws, said);
     printf(fails ? "%d FAILED\n" : "app checks passed\n", fails);
     return fails != 0;

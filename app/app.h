@@ -5,6 +5,7 @@
 #include "plat.h"
 
 #define APP_NAME "FLORA"
+#define FLORA_VERSION "0.3.0"              /* shown at start and on GLOBAL; CHANGELOG.md, the git tag v0.3.0 */
 #define APP_SPLASH_RGB RGB(214, 120, 200)
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 

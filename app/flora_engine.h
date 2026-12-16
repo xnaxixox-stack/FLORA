@@ -64,8 +64,14 @@ typedef struct {
     int8_t tone;          /* -64 .. +63: added to the cutoff */
     uint8_t space;        /* scales the sound's chorus / delay / reverb sends, 64 = as the sound says */
     uint8_t midi_out;     /* the notes played also go out over MIDI */
-    uint8_t rsv[3];
+    uint8_t gate;         /* arp / pattern note length: 0 auto, 1..127 short .. long */
+    uint8_t swing;        /* 0..127: the off steps of an arp / pattern later */
+    uint8_t loop_len;     /* the looper's length: 0 free (rounded to beats), 1..4 = 1, 2, 4, 8 bars */
     fl_sound_t sound[FL_NPRESETS];
+    /* added in 0.3 (older saves end before here: zeros) */
+    uint8_t click;        /* metronome level, 0 off */
+    uint8_t midi_ch;      /* MIDI out channel, 0..15 */
+    uint8_t rsv2[6];
 } fl_params_t;
 
 extern fl_params_t fl_params;
@@ -73,6 +79,8 @@ extern const fl_sound_t FL_FACTORY[FL_NPRESETS];
 extern const char *const FL_PRESET_NAME[FL_NPRESETS];
 extern const char *const FL_PERF_NAME[FL_NPERF];
 extern const char *const FL_VOICING_NAME[FL_NVOICING];
+extern const char *const FL_LOOP_LEN_NAME[5];
+extern const uint16_t FL_PATTERNS[8];      /* the rhythm patterns: 16 steps, bit 0 first */
 
 void fl_defaults(fl_params_t *p);        /* the factory settings */
 int fl_params_valid(const fl_params_t *p);
