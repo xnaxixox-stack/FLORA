@@ -913,7 +913,7 @@ void fl_post(uint8_t type, uint8_t a, uint8_t b)
     evq[w % EVQ][0] = type;
     evq[w % EVQ][1] = a;
     evq[w % EVQ][2] = b;
-    __sync_synchronize();
+    __asm__ volatile("" ::: "memory");   /* the event before the index: the render runs on this core (an interrupt) */
     evq_w = w + 1u;
 }
 
