@@ -139,8 +139,8 @@ tiene tu FM-1, mira la pantalla al encender o la página GLOBAL (botón GLO). Pa
 instala el `.fwsc` de esa versión.
 
 Para publicar una versión nueva: subir el número en `app/app.h` (`FLORA_VERSION`), añadirla arriba en
-`CHANGELOG.md`, y crear la etiqueta (`git tag v0.4.0 && git push origin v0.4.0`). GitHub Actions compila y crea la
-release solo.
+`CHANGELOG.md` y subirlo a `main`. GitHub Actions compila, crea la etiqueta (`v0.4.0`) y la release con su `.fwsc`.
+Un push que no cambia el número no toca la release ya publicada.
 
 ## Compilar e instalar
 

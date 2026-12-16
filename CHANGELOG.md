@@ -1,7 +1,8 @@
 # Versiones de FLORA
 
-Cada versión tiene una etiqueta en git (`v0.3.0`) y una página en **Releases** del repo con su archivo
-`flora-v0.3.0.fwsc` listo para instalar. El número sale en la pantalla al encender y en la página GLOBAL (botón GLO).
+Desde la 0.3.0, cada versión tiene una etiqueta en git (`v0.3.0`) y una página en **Releases** del repo con su
+archivo `flora-v0.3.0.fwsc` listo para instalar. La 0.1.0 (commit `c5a96d8`) y la 0.2.0 (`cf116b7`) quedan
+anotadas aquí. El número sale en la pantalla al encender y en la página GLOBAL (botón GLO).
 
 Cómo se numera (MAYOR.MENOR.PARCHE):
 - **PARCHE** (0.3.0 → 0.3.1): arreglos, nada cambia de uso.

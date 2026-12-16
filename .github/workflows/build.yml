@@ -1,5 +1,6 @@
 # FLORA's firmware, built on every push to main (and by hand): the package for the FM-1 as an artifact to download.
-# A version tag (v0.3.0) also makes a GitHub release with flora-v0.3.0.fwsc; by hand, `tag` builds an older tag's.
+# A new FLORA_VERSION (app/app.h) on main makes a GitHub release, tag v0.3.0 and flora-v0.3.0.fwsc, once; a v* tag
+# pushed, or given by hand (`tag`), builds that version and puts its file on its release.
 # The toolchain and the SDK files come pinned by fm1-base (base/tools/toolchain.lock), as in its own host tests.
 name: Build firmware
 
@@ -94,20 +95,37 @@ jobs:
             app/build/host/*.wav
           if-no-files-found: warn
 
-      - name: Release (a version tag)
-        if: startsWith(env.TAG, 'v')
+      - name: The version to release
+        id: ver
+        run: |
+          # a v* tag (pushed, or by hand); or on main, app.h's FLORA_VERSION: released once, the first push that has it
+          if [ -n "$TAG" ]; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            v=$(sed -n 's/^#define FLORA_VERSION "\([^"]*\)".*/\1/p' app/app.h)
+            [ -z "$v" ] || echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Release
+        if: steps.ver.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          REL: ${{ steps.ver.outputs.tag }}
         run: |
-          cp app/build/flora.fwsc "flora-$TAG.fwsc"
-          # the notes: this version's part of CHANGELOG.md, as the default branch has it (an old tag has none)
-          gh api "repos/$GH_REPO/contents/CHANGELOG.md" -H "Accept: application/vnd.github.raw" > changelog.md || true
-          awk -v v="${TAG#v}" '/^## /{p = index($0, "[" v "]") > 0; next} p' changelog.md > notes.md
-          [ -s notes.md ] || echo "FLORA $TAG. See CHANGELOG.md." > notes.md
-          printf '\n---\nInstall: `fm1_install.py flora-%s.fwsc` (README.md).\n' "$TAG" >> notes.md
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "flora-$TAG.fwsc" --clobber
-          else
-            gh release create "$TAG" "flora-$TAG.fwsc" --title "FLORA $TAG" --notes-file notes.md --verify-tag
+          if gh release view "$REL" > /dev/null 2>&1; then
+            if [ -n "$TAG" ]; then         # built from its tag again: its file replaced
+              cp app/build/flora.fwsc "flora-$REL.fwsc"
+              gh release upload "$REL" "flora-$REL.fwsc" --clobber
+            else
+              echo "$REL is out already: raise FLORA_VERSION in app/app.h for a new one"
+            fi
+            exit 0
           fi
+          cp app/build/flora.fwsc "flora-$REL.fwsc"
+          # the notes: this version's part of CHANGELOG.md, as the default branch has it
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md" -H "Accept: application/vnd.github.raw" > changelog.md || true
+          awk -v v="${REL#v}" '/^## /{p = index($0, "[" v "]") > 0; next} p' changelog.md > notes.md
+          [ -s notes.md ] || echo "FLORA $REL. See CHANGELOG.md." > notes.md
+          printf '\n---\nInstall: `fm1_install.py flora-%s.fwsc` (README.md).\n' "$REL" >> notes.md
+          gh release create "$REL" "flora-$REL.fwsc" --title "FLORA $REL" --notes-file notes.md --target "$GITHUB_SHA"
