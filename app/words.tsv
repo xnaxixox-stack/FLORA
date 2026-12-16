@@ -10,3 +10,8 @@ m7	minor seventh
 M7	major seventh
 BPM	tempo
 OCT	octave
+S&H	sample and hold
+TRANSP	transpose
+RETRIG	retrigger
+THRU	through
+CLK OUT	clock out

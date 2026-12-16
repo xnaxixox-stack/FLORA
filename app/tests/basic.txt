@@ -60,13 +60,40 @@ shot env.png
 tap HOME
 wait 30
 expect page 0
+tap ENV
+wait 60
+expect page 14
+shot fenv.png
+tap ENV
+wait 30
+expect page 0
 tap EDIT
 wait 60
 shot edit.png
 tap EDIT
+wait 60
+expect page 17
+shot osc.png
+turn K3 30
+wait 60
+tap EDIT
+wait 30
+expect page 0
+# LFO, again and again: its shape (K1), where else it goes, PLAY
 tap LFO
 wait 60
 shot lfo.png
+tap LFO
+wait 60
+expect page 15
+turn K1 1
+wait 60
+expect lfoshape 1
+shot lfo_shape.png
+tap LFO
+wait 60
+expect page 16
+shot lfo_mod.png
 tap LFO
 wait 30
 expect page 0
@@ -81,6 +108,10 @@ turn K4 1
 wait 60
 expect hold 1
 shot arp.png
+tap ARP
+wait 60
+expect page 18
+shot arp2.png
 tap ARP
 wait 30
 expect page 0
@@ -106,12 +137,53 @@ tap SEL
 wait 60
 expect page 7
 shot key.png
+tap SEL
+wait 60
+expect page 19
+turn K1 1
+wait 60
+expect scale 1
+shot scale.png
+turn K1 -1
+wait 60
 tap HOME
 tap GLO
 wait 60
 expect page 8
 shot glo.png
 tap GLO
+wait 30
+expect page 0
+# HOME on PLAY: the FM-1's settings, a tap each, then PLAY
+tap HOME
+wait 60
+expect page 20
+turn K1 1
+wait 60
+expect inch 1
+shot setup_midi.png
+turn K1 -1
+wait 60
+tap HOME
+wait 60
+expect page 21
+shot setup_clock.png
+tap HOME
+wait 60
+expect page 22
+turn K1 -2
+wait 60
+expect screen 15
+expect backlight 15
+shot setup_panel.png
+turn K1 2
+wait 60
+expect backlight 16
+tap HOME
+wait 60
+expect page 23
+shot setup_system.png
+tap HOME
 wait 30
 expect page 0
 # the octave

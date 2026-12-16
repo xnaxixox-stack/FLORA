@@ -117,37 +117,57 @@ const char *const FL_DLY_TIME_NAME[FL_NDLY_TIME] = {"1/16", "1/8T", "1/8", "1/8.
 const float FL_DLY_TIME_BEATS[FL_NDLY_TIME] = {0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 2.0f};
 const char *const FL_REV_NAME[FL_NREV] = {"HALL", "ROOM", "PLATE", "CLOUD", "SHIMMER"};
 const char *const FL_BASS_NAME[FL_NBASS] = {"ROUND", "SUB", "SAW", "SQUARE", "FM", "PLUCK"};
+const char *const FL_LFO_NAME[FL_NLFO] = {"SINE", "TRIANGLE", "SAW UP", "SAW DOWN", "SQUARE", "S&H", "SMOOTH"};
+const char *const FL_LFO_SYNC_NAME[FL_NLFO_SYNC] = {"FREE", "4 BARS", "2 BARS", "1 BAR", "1/2", "1/4", "1/4T", "1/8",
+                                                    "1/8T", "1/16"};
+static const float LFO_SYNC_BEATS[FL_NLFO_SYNC] = {0.0f, 16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 2.0f / 3.0f, 0.5f,
+                                                   1.0f / 3.0f, 0.25f};
+const char *const FL_SCALE_NAME[FL_NSCALE] = {"MAJOR", "DORIAN", "PHRYGIAN", "LYDIAN", "MIXOLYDIAN", "MINOR",
+                                              "LOCRIAN"};
+const uint8_t FL_SCALE_ROOT[FL_NSCALE] = {0, 2, 4, 5, 7, 9, 11};
+
+int fl_key_major(int key, int scale)
+{
+    if (key < 0)
+        return -1;
+    return (key - FL_SCALE_ROOT[scale < FL_NSCALE ? scale : 0] + 12) % 12;
+}
 
 /* a sound: the voice (engine .. level), then the chorus, the delay and the reverb (type and two settings each) */
-#define SND(...) SND_(__VA_ARGS__)       /* (FX_0 spread into its nine first) */
-#define SND_(en, wa, de, cu, re, ea, A, D, S, R, vi, lf, ra, ch, dl, rv, lv, ct, cr, cd, dt, dm, df, rt, rz, rn) \
-    {en, wa, de, cu, re, ea, A, D, S, R, vi, lf, ra, ch, dl, rv, lv, ct, cr, cd, dt, dm, df, rt, rz, rn, {0}}
+#define SND(...) SND_(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, __VA_ARGS__)   /* (FX_0 spread into its nine first) */
+/* with 0.6's more first: the LFO's shape, sync, fade, retrigger, tremolo, pan, timbre, drift; the filter envelope's
+ * attack and sustain (its decay and release are the sound's); sub, noise */
+#define SNDX(...) SND_(__VA_ARGS__)
+#define SND_(sh, sy, fa, tg, tr, pn, tb, dr, fA, fS, sb, no, en, wa, de, cu, re, ea, A, D, S, R, vi, lf, ra, ch, dl, \
+             rv, lv, ct, cr, cd, dt, dm, df, rt, rz, rn) \
+    {en, wa, de, cu, re, ea, A, D, S, R, vi, lf, ra, ch, dl, rv, lv, ct, cr, cd, dt, dm, df, rt, rz, rn, \
+     sh, sy, fa, tg, tr, pn, tb, dr, fA, D, fS, R, sb, no, {0}}
 #define FX_0 FL_CHO_CLASSIC, 63, 64, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 64, 64   /* as 0.3 */
 const fl_sound_t FL_FACTORY[FL_NPRESETS] = {
     /*  engine        wave det cut res env  A    D    S    R   vib lfo rate cho dly rev lvl  effects */
-    SND(FL_ENG_VA,    0,  40, 62, 20, 30, 70,  90, 110, 88, 10, 18, 30, 90, 30, 90, 92, FX_0),      /* DREAM PAD */
+    SNDX(FL_LFO_SINE, 0, 50, 0, 0, 20, 0, 18, 0, 0, 0, 0, FL_ENG_VA,    0,  40, 62, 20, 30, 70,  90, 110, 88, 10, 18, 30, 90, 30, 90, 92, FX_0),      /* DREAM PAD */
     SND(FL_ENG_FM,    0,  70,  0,  0, 60,  0,  96,  40, 60,  0, 30, 50, 50, 10, 45, 100, FX_0),     /* E.PIANO */
     SND(FL_ENG_REED,  0,  70,  0,  0,  0,  0,  92,  60, 50,  0, 40, 64, 40,  0, 40, 100, FX_0),     /* REED KEYS */
-    SND(FL_ENG_VA,    2,  22, 52, 40, 70,  4,  70,  70, 50,  8,  0, 40, 40, 30, 40, 88, FX_0),      /* POLY SYNTH */
+    SNDX(FL_LFO_SINE, 0, 0, 0, 0, 0, 0, 10, 0, 0, 20, 0, FL_ENG_VA,    2,  22, 52, 40, 70,  4,  70,  70, 50,  8,  0, 40, 40, 30, 40, 88, FX_0),      /* POLY SYNTH */
     SND(FL_ENG_FM,    2,  50,  0,  0, 50,  0, 100,  20, 80,  0,  0, 40, 60, 40, 80, 84,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_PINGPONG, 3, 56, FL_REV_SHIMMER, 70, 80),                      /* GLASS */
     SND(FL_ENG_ORGAN, 0,   0,  0,  0,  0,  2,  40, 127, 20,  6, 30, 70, 70,  0, 40, 80,
         FL_CHO_ROTARY, 105, 64, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 64, 64),                       /* ORGAN */
-    SND(FL_ENG_VA,    0,  55, 70, 10, 10, 84,  80, 120, 90, 12,  8, 36, 100, 0, 80, 84,
+    SNDX(FL_LFO_SINE, 0, 40, 0, 0, 0, 0, 14, 0, 0, 0, 0, FL_ENG_VA,    0,  55, 70, 10, 10, 84,  80, 120, 90, 12,  8, 36, 100, 0, 80, 84,
         FL_CHO_ENSEMBLE, 50, 70, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 64, 64),                      /* STRINGS */
     SND(FL_ENG_VA,    1,  18, 36, 64, 96,  0,  50,   0, 50,  0,  0, 40, 30, 60, 50, 96, FX_0),      /* PLUCK */
-    SND(FL_ENG_VA,    0,  60, 55, 15, 20, 90,  90, 115, 100, 8, 30, 20, 80, 40, 100, 86,
+    SNDX(FL_LFO_SMOOTH, 0, 30, 0, 0, 30, 0, 20, 0, 0, 0, 0, FL_ENG_VA,    0,  60, 55, 15, 20, 90,  90, 115, 100, 8, 30, 20, 80, 40, 100, 86,
         FL_CHO_ENSEMBLE, 40, 70, FL_DLY_TAPE, 5, 64, FL_REV_CLOUD, 80, 50),                         /* SUNSET PAD */
     SND(FL_ENG_FM,    0,  55,  0,  0, 50,  0,  90,  30, 55, 14,  0, 24, 40, 35, 40, 100,
         FL_CHO_CLASSIC, 50, 60, FL_DLY_TAPE, 3, 50, FL_REV_ROOM, 60, 50),                           /* TAPE KEYS */
     SND(FL_ENG_FM,    3,  45,  0,  0, 40,  0,  85,  20, 50, 10,  0, 16, 20, 45, 35, 100,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_LOFI, 4, 50, FL_REV_ROOM, 50, 30),                           /* LOFI PIANO */
-    SND(FL_ENG_REED,  0,  95,  0,  0, 10,  0,  85,  70, 45,  0, 55, 72,  0, 20, 30, 100,
+    SNDX(FL_LFO_SINE, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, FL_ENG_REED,  0,  95,  0,  0, 10,  0,  85,  70, 45,  0, 55, 72,  0, 20, 30, 100,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_HIFI, 3, 40, FL_REV_ROOM, 50, 64),                           /* WURLY */
-    SND(FL_ENG_VA,    0,  72, 78,  5,  5, 70,  80, 120, 85,  6,  0, 36, 110, 0, 60, 84,
+    SNDX(FL_LFO_SINE, 0, 0, 0, 0, 25, 0, 10, 0, 0, 0, 0, FL_ENG_VA,    0,  72, 78,  5,  5, 70,  80, 120, 85,  6,  0, 36, 110, 0, 60, 84,
         FL_CHO_ENSEMBLE, 50, 80, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 70, 60),                      /* STRING MACH */
-    SND(FL_ENG_VA,    0,  30, 48, 20, 80, 20,  70,  90, 40,  6,  0, 40, 30, 10, 40, 88, FX_0),      /* BRASS */
-    SND(FL_ENG_VA,    1,  40, 60, 10, 10, 60,  80, 110, 90, 18, 10, 40, 60, 20, 80, 86,
+    SNDX(FL_LFO_SINE, 0, 40, 0, 0, 0, 0, 8, 30, 40, 0, 0, FL_ENG_VA,    0,  30, 48, 20, 80, 20,  70,  90, 40,  6,  0, 40, 30, 10, 40, 88, FX_0),      /* BRASS */
+    SNDX(FL_LFO_SINE, 0, 40, 0, 0, 0, 0, 12, 0, 0, 0, 6, FL_ENG_VA,    1,  40, 60, 10, 10, 60,  80, 110, 90, 18, 10, 40, 60, 20, 80, 86,
         FL_CHO_ENSEMBLE, 40, 70, FL_DLY_HIFI, 5, 40, FL_REV_PLATE, 80, 70),                         /* CHOIR */
     SND(FL_ENG_FM,    2,  60,  0,  0, 70,  0, 105,   0, 100, 0,  0, 40, 30, 50, 80, 84,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_HIFI, 6, 60, FL_REV_SHIMMER, 80, 80),                        /* BELLS */
@@ -157,15 +177,15 @@ const fl_sound_t FL_FACTORY[FL_NPRESETS] = {
         FL_CHO_ROTARY, 110, 70, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 50, 60),                       /* GOSPEL */
     SND(FL_ENG_ORGAN, 0,   0,  0,  0,  0, 30,  40, 127, 70,  0,  0, 40,  0,  0, 110, 78,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_PINGPONG, 3, 56, FL_REV_CLOUD, 90, 40),                      /* CHURCH */
-    SND(FL_ENG_VA,    0,  25, 40, 90, 100, 0,  40,  20, 30,  0,  0, 40,  0, 70, 30, 92,
+    SNDX(FL_LFO_SINE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, FL_ENG_VA,    0,  25, 40, 90, 100, 0,  40,  20, 30,  0,  0, 40,  0, 70, 30, 92,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_TAPE, 5, 95, FL_REV_ROOM, 50, 50),                           /* DUB STAB */
     SND(FL_ENG_VA,    2,  45, 66, 10, 20, 80,  80, 110, 80,  6, 10, 30, 30, 90, 70, 86,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_REVERSE, 7, 50, FL_REV_HALL, 70, 64),                        /* REVERSO */
     SND(FL_ENG_VA,    0,  50, 70, 10, 10, 100, 90, 120, 110, 6, 20, 20, 50, 30, 120, 84,
         FL_CHO_ENSEMBLE, 40, 60, FL_DLY_PINGPONG, 5, 50, FL_REV_SHIMMER, 90, 80),                   /* SHIMMER */
-    SND(FL_ENG_VA,    2,  30, 72, 30, 20, 70,  90, 110, 90,  4,  0, 30, 100, 20, 60, 86,
+    SNDX(FL_LFO_TRI, 3, 0, 1, 0, 0, 40, 6, 0, 0, 0, 0, FL_ENG_VA,    2,  30, 72, 30, 20, 70,  90, 110, 90,  4,  0, 30, 100, 20, 60, 86,
         FL_CHO_FLANGER, 30, 90, FL_DLY_PINGPONG, 3, 56, FL_REV_HALL, 64, 64),                       /* JET PAD */
-    SND(FL_ENG_VA,    1,   0, 127, 0,  0,  0,  60,  60, 20,  0,  0, 40,  0, 50, 20, 90,
+    SNDX(FL_LFO_TRI, 4, 0, 1, 0, 0, 50, 0, 0, 0, 0, 0, FL_ENG_VA,    1,   0, 127, 0,  0,  0,  60,  60, 20,  0,  0, 40,  0, 50, 20, 90,
         FL_CHO_CLASSIC, 63, 64, FL_DLY_LOFI, 2, 50, FL_REV_ROOM, 30, 64),                           /* CHIPTUNE */
 };
 
@@ -189,7 +209,19 @@ void fl_defaults(fl_params_t *p)
     p->midi_out = 1;
     p->bass_type = FL_BASS_ROUND;
     p->bass_tone = 64;
+    p->arp_range = 2;
+    p->accent = 64;
     memcpy(p->sound, FL_FACTORY, sizeof FL_FACTORY);
+}
+
+void fl_sound_upgrade(fl_sound_t *s)
+{
+    uint8_t *b = (uint8_t *)s;
+    __SIZE_TYPE__ i;
+    for (i = __builtin_offsetof(fl_sound_t, lfo_shape); i < sizeof *s; i++)
+        b[i] = 0;
+    s->f_decay = s->decay;                 /* the filter's sweep as before: the amplitude's decay, to nothing */
+    s->f_release = s->release;
 }
 
 int fl_params_valid(const fl_params_t *p)
@@ -199,13 +231,18 @@ int fl_params_valid(const fl_params_t *p)
         p->octave > 2 || p->key < -1 || p->key > 11 || p->bpm < 40 || p->bpm > 240 || p->bass > 2 || p->hold > 1 ||
         p->rate > 127 || p->space > 127 || p->bass_level > 127 || p->midi_out > 1 || p->gate > 127 ||
         p->swing > 127 || p->loop_len > 4 || p->click > 127 || p->midi_ch > 15 || p->bass_type >= FL_NBASS ||
-        p->bass_tone > 127)
+        p->bass_tone > 127 || p->scale >= FL_NSCALE || p->auto7 > 1 || p->bass_oct < -1 || p->bass_oct > 1 ||
+        p->arp_range < 1 || p->arp_range > 4 || p->accent > 127 || p->humanize > 127 || p->strum_dir > 2 ||
+        p->transpose < -12 || p->transpose > 12 || p->tune < -50 || p->tune > 50)
         return 0;
     for (i = 0; i < FL_NPRESETS; i++) {
         const fl_sound_t *s = &p->sound[i];
         if (s->engine > FL_ENG_ORGAN || s->wave > 7 || s->cho_type >= FL_NCHO || s->dly_type >= FL_NDLY ||
             s->dly_time >= FL_NDLY_TIME || s->rev_type >= FL_NREV || s->cho_rate > 127 || s->cho_depth > 127 ||
-            s->dly_fb > 127 || s->rev_size > 127 || s->rev_tone > 127)
+            s->dly_fb > 127 || s->rev_size > 127 || s->rev_tone > 127 || s->lfo_shape >= FL_NLFO ||
+            s->lfo_sync >= FL_NLFO_SYNC || s->lfo_retrig > 1 || s->lfo_fade > 127 || s->lfo_trem > 127 ||
+            s->lfo_pan > 127 || s->lfo_timbre > 127 || s->drift > 127 || s->f_attack > 127 || s->f_decay > 127 ||
+            s->f_sustain > 127 || s->f_release > 127 || s->sub > 127 || s->noise > 127)
             return 0;
     }
     return 1;
@@ -430,10 +467,14 @@ int fl_voice_chord(const int8_t *iv, int n, int root_pc, int center, int voicing
 typedef struct {
     uint8_t active, gate, note, bass, stage, eng, wave;
     float vel, hz;
-    float ph1, ph2, ph3;
+    uint8_t fstage;                        /* the filter envelope: 0 attack, 1 decay / sustain, 3 release */
+    float ph1, ph2, ph3, ph4;              /* (ph4: the sub) */
     float env, fenv, menv;
     float ic1, ic2;                        /* the filter's state */
     float a_rate, d_coef, r_coef, sus, f_coef, m_coef;
+    float fa_rate, fsus, fr_coef;          /* the filter envelope (f_coef its decay) */
+    float lamt, lfade;                     /* the LFO's share, fading in by lfade a sub-block */
+    float dr_ph, dr_inc, dr_off;           /* the drift: its own slow wave and a fixed offset, -1..1 */
     int32_t gate_left;                     /* samples until the gate closes; < 0: until released */
     uint32_t age;
 } voice_t;
@@ -459,6 +500,7 @@ static void voice_release(voice_t *v)
         midi_send(v->bass ? 0x81u : 0x80u, v->note, 0);
     }
     v->stage = 3;
+    v->fstage = 3;
 }
 
 static void voice_kill_all(void)
@@ -480,8 +522,11 @@ static void voice_env_setup(voice_t *v, const fl_sound_t *s)
     v->d_coef = coef_of(time_of(s->decay, 0.02f, 8.0f));           /* 20 ms .. 5 s */
     v->r_coef = coef_of(time_of(s->release, 0.01f, 9.0f));         /* 10 ms .. 5 s */
     v->sus = (float)s->sustain * (1.0f / 127.0f);
-    v->f_coef = coef_of(time_of(s->decay, 0.03f, 7.0f));
+    v->f_coef = coef_of(time_of(s->f_decay, 0.03f, 7.0f));
     v->m_coef = coef_of(time_of(s->env_amt, 0.08f, 6.0f));         /* FM index / reed bark: 80 ms .. 5 s */
+    v->fa_rate = s->f_attack ? 1.0f / (time_of(s->f_attack, 0.001f, 12.0f) * SRF) : 1.0f;
+    v->fsus = (float)s->f_sustain * (1.0f / 127.0f);
+    v->fr_coef = coef_of(time_of(s->f_release, 0.01f, 9.0f));
 }
 
 static void voice_start(int note, float vel, int32_t gate_len)
@@ -520,15 +565,25 @@ static void voice_start(int note, float vel, int32_t gate_len)
     v->stage = 0;
     v->eng = s->engine;
     v->wave = s->wave;
+    if (fl_params.humanize)
+        vel += ((float)(fl_rand() & 0xFFFFu) * (1.0f / 65536.0f) - 0.5f) * (float)fl_params.humanize * (0.5f / 127.0f);
+    vel = fl_clampf(vel, 0.05f, 1.0f);
     v->vel = vel;
-    v->hz = note_hz((float)note);
+    v->hz = note_hz((float)note + (float)fl_params.tune * 0.01f);
     v->ph1 = 0.0f;
+    v->ph4 = 0.0f;
     v->ph2 = (float)(fl_rand() & 0xFFFFu) * (1.0f / 65536.0f);
     v->ph3 = 0.0f;
     if (v->eng == FL_ENG_FM)
         v->ph2 = 0.0f;
-    v->fenv = 1.0f;
+    v->fenv = s->f_attack ? 0.0f : 1.0f;
+    v->fstage = s->f_attack ? 0u : 1u;
     v->menv = 1.0f;
+    v->lamt = s->lfo_fade ? 0.0f : 1.0f;
+    v->lfade = s->lfo_fade ? (float)SUB / (time_of(s->lfo_fade, 0.05f, 6.0f) * SRF) : 1.0f;   /* 50 ms .. 3 s */
+    v->dr_ph = (float)(fl_rand() & 0xFFFFu) * (1.0f / 65536.0f);
+    v->dr_inc = (0.08f + (float)(fl_rand() & 0xFFu) * (0.25f / 255.0f)) * (float)SUB / SRF;   /* 0.08 .. 0.33 Hz */
+    v->dr_off = (float)(fl_rand() & 0xFFFFu) * (2.0f / 65536.0f) - 1.0f;
     v->gate_left = gate_len;
     v->age = ++age_now;
     voice_env_setup(v, s);
@@ -548,7 +603,7 @@ static void bass_start(int note)
     v->active = v->gate = v->bass = 1;
     v->note = (uint8_t)note;
     v->stage = 0;
-    v->hz = note_hz((float)note);
+    v->hz = note_hz((float)note + (float)fl_params.tune * 0.01f);
     v->vel = 1.0f;
     v->fenv = 1.0f;
     v->gate_left = -1;
@@ -583,15 +638,51 @@ static void bass_start(int note)
     midi_send(0x91u, (uint8_t)note, 100);
 }
 
-/* one voice into L / R, m frames */
+/* the sub (a square an octave down) and the noise, one sample */
+static inline float sub_noise(voice_t *v, float inc, float subg, float noiseg)
+{
+    float h, x;
+    v->ph4 += inc * 0.5f;
+    if (v->ph4 >= 1.0f)
+        v->ph4 -= 1.0f;
+    h = v->ph4 + 0.5f;
+    if (h >= 1.0f)
+        h -= 1.0f;
+    x = subg * ((v->ph4 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph4, inc * 0.5f) - polyblep(h, inc * 0.5f));
+    if (noiseg > 0.0f)
+        x += noiseg * ((float)fl_rand() * (2.0f / 16777216.0f) - 1.0f);   /* (fl_rand: 24 bits) */
+    return x;
+}
+
+/* one voice into L / R, m frames; lfo: the LFO now, -1..1 */
 static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, float lfo)
 {
     const fl_sound_t *s = &fl_params.sound[fl_params.preset];
-    float vib = fl_exp2(lfo * (float)s->vib * (1.0f / 127.0f) * (0.4f / 12.0f));
-    float inc = v->hz * vib * (1.0f / SRF);
+    float la = 0.0f, pitch = 0.0f, tb = 0.0f, inc;
     float gain, pan, g = 0.0f, k = 2.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, det = 1.0f, trem = 1.0f, idx_amt = 0.0f;
-    float drive = 1.0f;
+    float drive = 1.0f, pw = 0.5f, up = 1.0f, subg = 0.0f, noiseg = 0.0f, dc = 0.0f;
     uint32_t i;
+    if (!v->bass) {
+        float bl = (float)m * (1.0f / (float)SUB);   /* (this many sub-blocks) */
+        la = lfo * v->lamt;                /* the LFO, faded in from the note's start */
+        if (v->lamt < 1.0f) {
+            v->lamt += v->lfade * bl;
+            if (v->lamt > 1.0f)
+                v->lamt = 1.0f;
+        }
+        pitch = la * (float)s->vib * (1.0f / 127.0f) * (0.4f / 12.0f);
+        if (s->drift) {                    /* up to ~18 cents, each voice its own way */
+            v->dr_ph += v->dr_inc * bl;
+            if (v->dr_ph >= 1.0f)
+                v->dr_ph -= 1.0f;
+            pitch += (float)s->drift * (1.0f / 127.0f) * (12.0f * fl_sin2pi(v->dr_ph) + 6.0f * v->dr_off) *
+                     (1.0f / 1200.0f);
+        }
+        tb = la * (float)s->lfo_timbre * (1.0f / 127.0f);
+        subg = (float)s->sub * (0.5f / 127.0f);
+        noiseg = (float)s->noise * (0.35f / 127.0f);
+    }
+    inc = v->hz * fl_exp2(pitch) * (1.0f / SRF);
     if (inc > 0.45f)
         inc = 0.45f;
     if (v->bass) {
@@ -605,26 +696,38 @@ static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, fl
         gain = (float)fl_params.bass_level * (1.0f / 127.0f) * 0.45f;
         pan = 0.0f;
     } else {
+        float lu = (0.5f + 0.5f * lfo) * v->lamt;   /* the LFO as 0..1, for the level */
         gain = (float)s->level * (1.0f / 127.0f) * 0.16f * (0.35f + 0.65f * v->vel);
         pan = ((float)(idx % 5) - 2.0f) * 0.09f;
+        if (s->lfo_pan)                    /* the voices swing, every second one the other way */
+            pan = fl_clampf(pan + ((idx & 1) ? -la : la) * (float)s->lfo_pan * (0.4f / 127.0f), -0.5f, 0.5f);
         if (v->eng == FL_ENG_VA) {
             float oct = (float)s->cutoff * (10.0f / 127.0f) + v->fenv * (float)s->env_amt * (6.0f / 127.0f) +
-                        (float)fl_params.tone * (2.5f / 64.0f) + lfo * (float)s->lfo_filter * (1.5f / 127.0f) +
+                        (float)fl_params.tone * (2.5f / 64.0f) + la * (float)s->lfo_filter * (1.5f / 127.0f) +
                         ((float)v->note - 60.0f) * (0.5f / 12.0f);
             float fc = 20.0f * fl_exp2(oct);
             fc = fl_clampf(fc, 20.0f, 17000.0f);
             g = fl_tan(3.14159265f * fc * (1.0f / SRF));
             k = 2.0f - 1.85f * (float)s->reso * (1.0f / 127.0f);
-            det = fl_exp2((float)s->detune * (1.0f / 127.0f) * (0.35f / 12.0f));
+            if (v->wave == 0)              /* saws: TIMBRE widens the detune; squares: their width */
+                det = fl_exp2(((float)s->detune * (1.0f / 127.0f) * 0.35f + tb * 0.3f) * (1.0f / 12.0f));
+            else {
+                det = fl_exp2((float)s->detune * (1.0f / 127.0f) * (0.35f / 12.0f));
+                pw = 0.5f + 0.42f * tb;
+                dc = 2.0f * pw - 1.0f;
+            }
         } else if (v->eng == FL_ENG_FM) {
             idx_amt = (float)s->detune * (1.0f / 127.0f) * 1.6f * (0.4f + 0.6f * v->vel) *
-                      fl_exp2((float)fl_params.tone * (1.0f / 64.0f));
+                      fl_exp2((float)fl_params.tone * (1.0f / 64.0f)) * (1.0f + tb);
         } else if (v->eng == FL_ENG_REED) {
             drive = 1.0f + (float)s->detune * (1.0f / 127.0f) * 5.0f * v->vel *
-                               fl_exp2((float)fl_params.tone * (1.0f / 64.0f));
+                               fl_exp2((float)fl_params.tone * (1.0f / 64.0f)) * (1.0f + 0.8f * tb);
+        } else {
+            up = 1.0f + tb;                /* the upper drawbars, in and out */
         }
         if (v->eng == FL_ENG_REED || v->eng == FL_ENG_ORGAN)
-            trem = 1.0f - (float)s->lfo_filter * (1.0f / 127.0f) * 0.45f * (0.5f + 0.5f * lfo);
+            trem = 1.0f - (float)s->lfo_filter * (1.0f / 127.0f) * 0.45f * lu;
+        trem *= 1.0f - (float)s->lfo_trem * (1.0f / 127.0f) * 0.9f * lu;
         gain *= trem;
     }
     a1 = 1.0f / (1.0f + g * (g + k));
@@ -653,7 +756,20 @@ static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, fl
             v->env *= v->r_coef;
             break;
         }
-        v->fenv *= v->f_coef;
+        if (v->bass || v->fstage == 1) {   /* the filter envelope */
+            if (v->bass)
+                v->fenv *= v->f_coef;
+            else
+                v->fenv = v->fsus + (v->fenv - v->fsus) * v->f_coef;
+        } else if (v->fstage == 0) {
+            v->fenv += v->fa_rate;
+            if (v->fenv >= 1.0f) {
+                v->fenv = 1.0f;
+                v->fstage = 1;
+            }
+        } else {
+            v->fenv *= v->fr_coef;
+        }
         v->menv *= v->m_coef;
         if (v->bass) {
             float saw;
@@ -696,25 +812,27 @@ static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, fl
             v->ph2 += inc2;
             if (v->ph2 >= 1.0f)
                 v->ph2 -= 1.0f;
-            if (v->wave == 1) {            /* two squares */
-                float h1 = v->ph1 + 0.5f, h2 = v->ph2 + 0.5f;
+            if (v->wave == 1) {            /* two pulses (squares at width 0.5) */
+                float h1 = v->ph1 + 1.0f - pw, h2 = v->ph2 + 1.0f - pw;
                 if (h1 >= 1.0f)
                     h1 -= 1.0f;
                 if (h2 >= 1.0f)
                     h2 -= 1.0f;
-                o1 = (v->ph1 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph1, inc) - polyblep(h1, inc);
-                o2 = (v->ph2 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2);
+                o1 = (v->ph1 < pw ? 1.0f : -1.0f) + polyblep(v->ph1, inc) - polyblep(h1, inc) - dc;
+                o2 = (v->ph2 < pw ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2) - dc;
             } else {
                 o1 = 2.0f * v->ph1 - 1.0f - polyblep(v->ph1, inc);
                 o2 = 2.0f * v->ph2 - 1.0f - polyblep(v->ph2, inc2);
-                if (v->wave == 2) {        /* saw + square */
-                    float h2 = v->ph2 + 0.5f;
+                if (v->wave == 2) {        /* saw + pulse */
+                    float h2 = v->ph2 + 1.0f - pw;
                     if (h2 >= 1.0f)
                         h2 -= 1.0f;
-                    o2 = (v->ph2 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2);
+                    o2 = (v->ph2 < pw ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2) - dc;
                 }
             }
             x = 0.5f * (o1 + o2);
+            if (subg > 0.0f || noiseg > 0.0f)
+                x += sub_noise(v, inc, subg, noiseg);
             {
                 float v3 = x - v->ic2, v1 = a1 * v->ic1 + a2 * v3, v2 = v->ic2 + a2 * v->ic1 + a3 * v3;
                 v->ic1 = 2.0f * v1 - v->ic1;
@@ -736,20 +854,26 @@ static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, fl
                     v->ph3 -= fl_floorf(v->ph3);
                 y += 0.12f * v->vel * v->menv * v->menv * fl_sin2pi(v->ph3);
             }
+            if (subg > 0.0f || noiseg > 0.0f)
+                y += sub_noise(v, inc, subg, noiseg);
         } else if (v->eng == FL_ENG_REED) {
             v->ph1 += inc;
             if (v->ph1 >= 1.0f)
                 v->ph1 -= 1.0f;
             x = fl_sin2pi(v->ph1);
             y = fl_sat(x * drive * (0.6f + 0.4f * v->menv)) * 0.8f + 0.12f * v->menv * fl_sin2pi(2.0f * v->ph1);
+            if (subg > 0.0f || noiseg > 0.0f)
+                y += sub_noise(v, inc, subg, noiseg);
         } else {                           /* ORGAN: drawbars 8', 4', 2 2/3', 2' (+ 1' on set 1) */
             v->ph1 += inc;
             if (v->ph1 >= 1.0f)
                 v->ph1 -= 1.0f;
-            y = 0.55f * fl_sin2pi(v->ph1) + 0.35f * fl_sin2pi(2.0f * v->ph1) + 0.25f * fl_sin2pi(3.0f * v->ph1) +
-                0.2f * fl_sin2pi(4.0f * v->ph1);
+            y = 0.55f * fl_sin2pi(v->ph1) + up * (0.35f * fl_sin2pi(2.0f * v->ph1) +
+                0.25f * fl_sin2pi(3.0f * v->ph1) + 0.2f * fl_sin2pi(4.0f * v->ph1));
             if (v->wave & 1u)
-                y += 0.15f * fl_sin2pi(8.0f * v->ph1);
+                y += 0.15f * up * fl_sin2pi(8.0f * v->ph1);
+            if (subg > 0.0f || noiseg > 0.0f)
+                y += sub_noise(v, inc, subg, noiseg);
         }
         y *= v->env * gain;
         L[i] += y * (0.5f - pan) * 2.0f * 0.7071f;
@@ -786,11 +910,12 @@ static uint32_t cur_mods;
 static uint8_t chord[FL_MAX_CHORD], last_voiced[FL_MAX_CHORD];
 static int nchord, nlast;
 
-static int strum_i;
+static int strum_i, strum_down;
+static uint8_t lfo_restart;
 static int32_t strum_wait;
 static float step_left, bass_left;
 static int step_n, arp_i, arp_dir, bass_flip;
-static uint8_t arp_seq[FL_MAX_CHORD * 2];
+static uint8_t arp_seq[FL_MAX_CHORD * 4];
 static int narp;
 static uint32_t chord_serial;
 
@@ -805,7 +930,25 @@ const uint16_t FL_PATTERNS[8] = {
     0xFFFF, /* sixteenths */
 };
 
-static float beat_samples(void) { return SRF * 60.0f / (float)fl_params.bpm; }
+volatile float fl_ext_bpm;
+
+static float beat_samples(void)
+{
+    float b = fl_ext_bpm;                  /* an outside clock's tempo, when one runs */
+    return SRF * 60.0f / (b >= 20.0f ? b : (float)fl_params.bpm);
+}
+
+static int key_now(void) { return fl_key_major(fl_params.key, fl_params.scale); }   /* the key as a major one */
+
+static uint32_t eff_mods(uint32_t mods)    /* AUTO 7TH: the key's chords as sevenths when only a root is held */
+{
+    if (fl_params.auto7 && fl_params.key >= 0 &&
+        !(mods & (FL_M_DIM | FL_M_MIN | FL_M_MAJ | FL_M_SUS | FL_M_6 | FL_M_m7 | FL_M_M7)))
+        mods |= FL_M_m7;
+    return mods;
+}
+
+static int root_now(int root) { return clampi(root + fl_params.transpose, 0, 127); }
 
 static float arp_step_samples(void)
 {
@@ -829,7 +972,7 @@ static void view_chord(void)
     if (cur_root < 0)
         name[0] = 0;
     else
-        fl_chord_name(cur_mods, cur_root % 12, fl_params.key, name);
+        fl_chord_name(eff_mods(cur_mods), root_now(cur_root) % 12, key_now(), name);
     for (i = 0; i < 16; i++)
         fl_view.name[i] = name[i];
     for (i = 0; i < nchord && i < FL_MAX_CHORD; i++)
@@ -839,9 +982,9 @@ static void view_chord(void)
     fl_view.serial = ++chord_serial;
 }
 
-static int bass_note_of(int root)          /* E1 .. D#2 */
+static int bass_note_of(int root)          /* E1 .. D#2, an octave up or down by BASS OCT */
 {
-    return 28 + ((root % 12) - 4 + 12) % 12;
+    return 28 + (root_now(root) % 12 - 4 + 12) % 12 + 12 * fl_params.bass_oct;
 }
 
 static void chord_change(int root, uint32_t mods)
@@ -857,8 +1000,11 @@ static void chord_change(int root, uint32_t mods)
         view_chord();
         return;
     }
-    n = fl_chord_intervals(mods, root % 12, fl_params.key, iv);
-    nchord = fl_voice_chord(iv, n, root % 12, 62 + 12 * fl_params.octave, fl_params.voicing, last_voiced, nlast, chord);
+    n = fl_chord_intervals(eff_mods(mods), root_now(root) % 12, key_now(), iv);
+    nchord = fl_voice_chord(iv, n, root_now(root) % 12, 62 + 12 * fl_params.octave, fl_params.voicing, last_voiced,
+                            nlast, chord);
+    if (fl_params.sound[fl_params.preset].lfo_retrig)
+        lfo_restart = 1;
     memcpy(last_voiced, chord, (__SIZE_TYPE__)nchord);
     nlast = nchord;
     if (fl_params.bass) {
@@ -876,22 +1022,24 @@ static void chord_change(int root, uint32_t mods)
     case FL_PERF_STRUM:
         strum_i = 0;
         strum_wait = 0;
+        strum_down = fl_params.strum_dir == 2 ? !strum_down : fl_params.strum_dir == 1;
         break;
     case FL_PERF_PATTERN:
         step_n = 0;
         step_left = 0.0f;
         break;
-    default:                               /* the arps: the chord over two octaves */
+    default: {                             /* the arps: the chord over RANGE octaves */
+        int o, range = clampi(fl_params.arp_range, 1, 4);
         narp = 0;
-        for (i = 0; i < nchord; i++)
-            arp_seq[narp++] = chord[i];
-        for (i = 0; i < nchord; i++)
-            arp_seq[narp++] = (uint8_t)clampi(chord[i] + 12, 0, 120);
+        for (o = 0; o < range; o++)
+            for (i = 0; i < nchord; i++)
+                arp_seq[narp++] = (uint8_t)clampi(chord[i] + 12 * o, 0, 120);
         arp_i = perf == FL_PERF_DOWN ? narp - 1 : 0;
         arp_dir = perf == FL_PERF_DOWN ? -1 : 1;
         step_left = 0.0f;
         step_n = 0;
         break;
+    }
     }
     view_chord();
 }
@@ -954,16 +1102,17 @@ static void fire_step(void)
 {
     int perf = fl_params.perf, i;
     float st = perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
+    float acc = (float)fl_params.accent * (0.2f / 127.0f), on = (step_n & 3) ? -acc : acc;   /* ACCENT: 64 as 0.5 */
     if (perf == FL_PERF_PATTERN) {
         uint16_t pat = FL_PATTERNS[fl_params.rate * 8 / 128];
         if (pat >> step_n & 1u) {
             release_chord_voices();
             for (i = 0; i < nchord; i++)
-                voice_start(chord[i], (step_n & 3) ? 0.62f : 0.85f, (int32_t)(st * gate_of(0.8f)));
+                voice_start(chord[i], 0.735f + on, (int32_t)(st * gate_of(0.8f)));
         }
         step_n = (step_n + 1) & 15;
     } else if (narp) {
-        voice_start(arp_seq[arp_i], (step_n & 3) ? 0.68f : 0.88f, (int32_t)(st * gate_of(0.6f)));
+        voice_start(arp_seq[arp_i], 0.78f + on, (int32_t)(st * gate_of(0.6f)));
         step_n = (step_n + 1) & 15;
         if (perf == FL_PERF_RANDOM) {
             arp_i = (int)(fl_rand() % (uint32_t)narp);
@@ -1176,6 +1325,28 @@ static void handle(uint8_t type, uint8_t a, uint8_t b)
         break;
     case FL_EV_HOLD_OFF:
         latched.root = -1;
+        break;
+    case FL_EV_SYNC_START:                 /* an outside Start: the loop from its top, the arp from its first step */
+        if (loop_state == 2 || loop_state == 3) {
+            loop_state = 2;
+            loop_t = 0;
+            loop_next = 0;
+            loopsrc.root = -1;
+        }
+        click_sync();
+        step_left = 0.0f;
+        step_n = 0;
+        lfo_restart = 1;
+        break;
+    case FL_EV_SYNC_STOP:
+        if (loop_state == 2) {
+            loop_state = 3;
+            loopsrc.root = -1;
+        }
+        break;
+    case FL_EV_SYNC_CONT:
+        if (loop_state == 3)
+            loop_state = 2;
         break;
     default:
         break;
@@ -1455,6 +1626,40 @@ void fl_panic_now(void)
         vc[i].active = vc[i].gate = 0;
 }
 
+/* the LFO: its shape at its rate (free, or a length in beats), smoothed a little (no clicks off its steps) */
+static float lfo_sh0, lfo_sh1, lfo_out;
+
+static float lfo_next(const fl_sound_t *s, uint32_t m)
+{
+    float hz, x, ph;
+    if (lfo_restart) {
+        lfo_restart = 0;
+        lfo_ph = 0.0f;
+        lfo_sh0 = lfo_sh1;
+        lfo_sh1 = (float)fl_rand() * (2.0f / 16777216.0f) - 1.0f;
+    }
+    hz = s->lfo_sync && s->lfo_sync < FL_NLFO_SYNC ? SRF / (beat_samples() * LFO_SYNC_BEATS[s->lfo_sync])
+                                                   : 0.1f + (float)s->lfo_rate * (8.0f / 127.0f);
+    lfo_ph += hz * (float)m / SRF;
+    if (lfo_ph >= 1.0f) {                  /* a new cycle: a new random value */
+        lfo_ph -= fl_floorf(lfo_ph);
+        lfo_sh0 = lfo_sh1;
+        lfo_sh1 = (float)fl_rand() * (2.0f / 16777216.0f) - 1.0f;
+    }
+    ph = lfo_ph;
+    switch (s->lfo_shape) {
+    case FL_LFO_TRI: x = ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph; break;
+    case FL_LFO_SAW_UP: x = 2.0f * ph - 1.0f; break;
+    case FL_LFO_SAW_DOWN: x = 1.0f - 2.0f * ph; break;
+    case FL_LFO_SQUARE: x = ph < 0.5f ? 1.0f : -1.0f; break;
+    case FL_LFO_SH: x = lfo_sh1; break;
+    case FL_LFO_SMOOTH: x = lfo_sh0 + (lfo_sh1 - lfo_sh0) * ph * ph * (3.0f - 2.0f * ph); break;
+    default: x = fl_sin2pi(ph); break;
+    }
+    lfo_out += (x - lfo_out) * 0.3f;       /* ~2 ms */
+    return lfo_out;
+}
+
 void fl_render(float *out, uint32_t n)
 {
     static float L[SUB], R[SUB];
@@ -1489,7 +1694,7 @@ void fl_render(float *out, uint32_t n)
             if (perf == FL_PERF_STRUM) {
                 strum_wait -= (int32_t)m;
                 while (strum_i < nchord && strum_wait <= 0) {
-                    voice_start(chord[strum_i], 0.8f - 0.05f * (float)strum_i, -1);
+                    voice_start(chord[strum_down ? nchord - 1 - strum_i : strum_i], 0.8f - 0.05f * (float)strum_i, -1);
                     strum_i++;
                     strum_wait += (int32_t)((0.005f + (float)fl_params.rate * (0.15f / 127.0f)) * SRF);
                 }
@@ -1509,10 +1714,8 @@ void fl_render(float *out, uint32_t n)
                 }
             }
         }
-        lfo_ph += (0.1f + (float)s->lfo_rate * (8.0f / 127.0f)) * (float)m / SRF;
-        if (lfo_ph >= 1.0f)
-            lfo_ph -= 1.0f;
-        lfo = fl_sin2pi(lfo_ph);
+        lfo = lfo_next(s, m);
+        fl_view.lfo = (int8_t)(lfo * 127.0f);
         for (i = 0; i < m; i++)
             L[i] = R[i] = 0.0f;
         for (i = 0; i < FL_MAX_VOICES; i++)

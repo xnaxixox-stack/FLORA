@@ -38,6 +38,9 @@ enum { FL_DLY_PINGPONG, FL_DLY_TAPE, FL_DLY_LOFI, FL_DLY_HIFI, FL_DLY_REVERSE, F
 enum { FL_REV_HALL, FL_REV_ROOM, FL_REV_PLATE, FL_REV_CLOUD, FL_REV_SHIMMER, FL_NREV };
 enum { FL_BASS_ROUND, FL_BASS_SUB, FL_BASS_SAW, FL_BASS_SQUARE, FL_BASS_FM, FL_BASS_PLUCK, FL_NBASS };
 enum { FL_NDLY_TIME = 8 };
+enum { FL_LFO_SINE, FL_LFO_TRI, FL_LFO_SAW_UP, FL_LFO_SAW_DOWN, FL_LFO_SQUARE, FL_LFO_SH, FL_LFO_SMOOTH, FL_NLFO };
+enum { FL_NLFO_SYNC = 10 };
+enum { FL_NSCALE = 7 };                  /* the key's mode: major, dorian, phrygian, lydian, mixolydian, minor, locrian */
 
 /* one sound: every value 0..127 unless said otherwise, so the UI edits them all the same way */
 typedef struct {
@@ -63,8 +66,20 @@ typedef struct {
     uint8_t rev_type;     /* FL_REV_* */
     uint8_t rev_size;     /* the decay */
     uint8_t rev_tone;     /* dark .. bright */
-    uint8_t rsv[6];
-} fl_sound_t;              /* 32 bytes */
+    /* the LFO's shape and what else it moves, the filter's own envelope, more oscillator (0.6): 0 is as 0.5 */
+    uint8_t lfo_shape;    /* FL_LFO_* */
+    uint8_t lfo_sync;     /* 0 free (lfo_rate), 1.. FL_NLFO_SYNC-1: a length in beats (FL_LFO_SYNC_NAME) */
+    uint8_t lfo_fade;     /* 0 at once, else it fades in over 50 ms .. 3 s from each note */
+    uint8_t lfo_retrig;   /* 1: each new chord starts the LFO over */
+    uint8_t lfo_trem;     /* LFO to the level (any engine) */
+    uint8_t lfo_pan;      /* LFO to the place: the voices swing left and right */
+    uint8_t lfo_timbre;   /* LFO to the timbre: pulse width / detune (VA), index (FM), bark (REED), drawbars (ORGAN) */
+    uint8_t drift;        /* each voice's own slow pitch wander, an old synth's */
+    uint8_t f_attack, f_decay, f_sustain, f_release;   /* the filter envelope (VA) */
+    uint8_t sub;          /* a square an octave down */
+    uint8_t noise;
+    uint8_t rsv[8];
+} fl_sound_t;              /* 48 bytes */
 
 typedef struct {
     uint8_t preset;       /* 0 .. FL_NPRESETS-1 */
@@ -88,6 +103,17 @@ typedef struct {
     uint8_t bass_type;    /* FL_BASS_* */
     uint8_t bass_tone;    /* the bass's filter, 64 as 0.3 */
     uint8_t rsv2[4];
+    /* 0.6 */
+    uint8_t scale;        /* the key's mode, 0..FL_NSCALE-1: KEY is its tonic */
+    uint8_t auto7;        /* with a key: its chords as sevenths when no quality is held */
+    int8_t bass_oct;      /* -1 .. +1 */
+    uint8_t arp_range;    /* the arps over 1..4 octaves */
+    uint8_t accent;       /* the arp / pattern's on beats louder, 0..127 (64 as 0.5) */
+    uint8_t humanize;     /* random velocity, 0..127 */
+    uint8_t strum_dir;    /* 0 up, 1 down, 2 up and down in turn */
+    int8_t transpose;     /* -12 .. +12 semitones */
+    int8_t tune;          /* -50 .. +50 cents */
+    uint8_t rsv3[7];
     fl_sound_t sound[FL_NPRESETS];
 } fl_params_t;
 
@@ -103,14 +129,22 @@ extern const char *const FL_DLY_TIME_NAME[FL_NDLY_TIME];
 extern const float FL_DLY_TIME_BEATS[FL_NDLY_TIME];
 extern const char *const FL_REV_NAME[FL_NREV];
 extern const char *const FL_BASS_NAME[FL_NBASS];
+extern const char *const FL_LFO_NAME[FL_NLFO];
+extern const char *const FL_LFO_SYNC_NAME[FL_NLFO_SYNC];
+extern const char *const FL_SCALE_NAME[FL_NSCALE];
+extern const uint8_t FL_SCALE_ROOT[FL_NSCALE];   /* the mode's degree of the major scale: the key's major is 12 - it */
 extern const uint16_t FL_PATTERNS[8];      /* the rhythm patterns: 16 steps, bit 0 first */
 
 void fl_defaults(fl_params_t *p);        /* the factory settings */
+void fl_sound_upgrade(fl_sound_t *s);    /* a sound of 0.1 .. 0.5 (its first 26 bytes): the 0.6 fields as it sounded */
+int fl_key_major(int key, int scale);    /* the major key a key and mode share (-1: none) */
 int fl_params_valid(const fl_params_t *p);
 
 /* events from the main loop (one producer) */
 enum { FL_EV_ROOT_ON, FL_EV_ROOT_OFF, FL_EV_MODS, FL_EV_PANIC, FL_EV_LOOP_REC, FL_EV_LOOP_PLAY, FL_EV_LOOP_CLEAR,
-       FL_EV_HOLD_OFF };
+       FL_EV_HOLD_OFF, FL_EV_SYNC_START, FL_EV_SYNC_STOP, FL_EV_SYNC_CONT };
+/* an outside clock's tempo (MIDI clock in), 0: the own (fl_params.bpm) */
+extern volatile float fl_ext_bpm;
 void fl_post(uint8_t type, uint8_t a, uint8_t b);
 
 /* the audio: n stereo frames into out (interleaved floats, about -1..1) */
@@ -132,6 +166,7 @@ typedef struct {
     uint16_t loop_pos;                   /* where it is: 0..1023 of the loop */
     uint8_t step;                        /* the arp / pattern step, for a light */
     uint8_t active_voices;
+    int8_t lfo;                          /* the LFO now, -127..127 */
     uint32_t serial;                     /* +1 at each change of the chord */
 } fl_view_t;
 extern volatile fl_view_t fl_view;

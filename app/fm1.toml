@@ -6,11 +6,13 @@ usb_product = "FLORA FM-1"
 o2 = ["flora_engine.c"]        # the engine, its own unit at -O2
 words = "words.tsv"
 font_full = ["L"]              # lower case in the big font: chord names (Am7, Cmaj9, Bm7b5)
+backlight = true               # SETUP: PANEL's screen brightness (plat_backlight)
+midi_stamp = true              # MIDI clock in: each tick's time where it landed
 # the site and firmware.json
 tagline = "a chord machine for the FM-1"
 repo = "https://github.com/xnaxixox-stack/FLORA"
 licence = "MPL-2.0"
 credits = "Built on fm1-base and felucca-bsp."
 author = "xnaxixox-stack"
-description = "FLORA turns the FM-1 into a chord machine. The eight lowest keys are chord buttons (dim, minor, major, sus, 6, m7, maj7, 9), the rest pick the root; chords are voiced and led smoothly from one to the next, with a separate bass voice. Strum them, arpeggiate them or play them in rhythmic patterns, loop a progression, and play them on eight sounds: pad, electric piano, reed piano, poly synth, glass, organ, strings and pluck, with chorus, delay and reverb. MIDI in and out over USB."
+description = "FLORA turns the FM-1 into a chord machine. The eight lowest keys are chord buttons (dim, minor, major, sus, 6, m7, maj7, 9), the rest pick the root; chords are voiced and led smoothly from one to the next, with a separate bass voice. Strum them, arpeggiate them or play them in rhythmic patterns, loop a progression, and play them on 24 sounds with chorus, delay and reverb of several types and an LFO of seven shapes. MIDI in and out over USB, MIDI clock in and out, and the FM-1's own settings (channels, ports, clock, screen and key lights)."
 tags = ["synth", "chords", "midi"]

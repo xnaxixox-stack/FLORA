@@ -293,6 +293,101 @@ int main(int argc, char **argv)
         printf("effects: %d types x types x types at their extremes, finite and dying away\n", FL_NCHO * FL_NDLY * FL_NREV);
     }
 
+    /* 0.6: every LFO shape and sync with every target at most, on every engine, with sub and noise: finite */
+    {
+        static float sb[2 * 256];
+        int sh, en, b, j, sbad = 0;
+        float pk = 0.0f;
+        for (sh = 0; sh < FL_NLFO; sh++)
+            for (en = 0; en < 4; en++) {
+                fl_sound_t *sd;
+                fl_defaults(&fl_params);
+                fl_init();
+                sd = &fl_params.sound[0];
+                sd->engine = (uint8_t)en;
+                sd->wave = (uint8_t)(sh % 3 < (en == 1 ? 3 : en == 3 ? 2 : 1) ? sh % 3 : 0);
+                sd->lfo_shape = (uint8_t)sh;
+                sd->lfo_sync = (uint8_t)(sh + en) % FL_NLFO_SYNC;
+                sd->lfo_retrig = (uint8_t)(sh & 1);
+                sd->lfo_fade = (uint8_t)(sh * 20);
+                sd->vib = sd->lfo_filter = sd->lfo_trem = sd->lfo_pan = sd->lfo_timbre = sd->drift = 127;
+                sd->sub = sd->noise = sd->reso = 127;
+                sd->f_attack = 60;
+                sd->f_sustain = 100;
+                sd->lfo_rate = 127;
+                fl_params.perf = (uint8_t)(sh % FL_NPERF);
+                fl_params.arp_range = (uint8_t)(1 + sh % 4);
+                fl_params.strum_dir = (uint8_t)(sh % 3);
+                fl_params.humanize = 127;
+                fl_params.accent = 127;
+                fl_params.transpose = (int8_t)(sh - 3);
+                fl_params.tune = 50;
+                fl_post(FL_EV_ROOT_ON, KEY_C4, FL_M_MAJ | FL_M_M7 | FL_M_9);
+                for (b = 0; b < 300; b++) {
+                    if (b == 200)
+                        fl_post(FL_EV_ROOT_OFF, KEY_C4, 0);
+                    fl_render(sb, 256);
+                    for (j = 0; j < 512; j++) {
+                        if (!(sb[j] == sb[j]) || fabsf(sb[j]) > 1.0001f)
+                            sbad++;
+                        if (fabsf(sb[j]) > pk)
+                            pk = fabsf(sb[j]);
+                    }
+                }
+            }
+        CHECK(sbad == 0, "LFO at its extremes: %d samples NaN or out of range", sbad);
+        CHECK(pk > 0.01f, "LFO at its extremes: silence");
+        printf("lfo: %d shapes x 4 engines, every target at most: finite (peak %.3f)\n", FL_NLFO, pk);
+    }
+
+    /* 0.6: the key's mode, AUTO 7TH, TRANSPOSE, the bass's octave, the arp's range, an outside Start */
+    fl_defaults(&fl_params);
+    fl_init();
+    fl_params.key = 9;                     /* A minor: the relative of C major */
+    fl_params.scale = 5;
+    CHECK(fl_key_major(9, 5) == 0, "A minor's major: %d", fl_key_major(9, 5));
+    CHECK(fl_key_major(2, 1) == 0, "D dorian's major: %d", fl_key_major(2, 1));
+    play(69, 0, 0.3f);
+    CHECK(!strcmp(played, "Am"), "A in A minor: '%s'", played);
+    play(71, 0, 0.3f);
+    CHECK(!strcmp(played, "Bdim"), "B in A minor: '%s'", played);
+    fl_params.auto7 = 1;
+    play(69, 0, 0.3f);
+    CHECK(!strcmp(played, "Am7"), "AUTO 7TH, A in A minor: '%s'", played);
+    play(65, 0, 0.3f);
+    CHECK(!strcmp(played, "Fmaj7"), "AUTO 7TH, F in A minor: '%s'", played);
+    play(69, FL_M_MAJ, 0.3f);
+    CHECK(!strcmp(played, "A"), "AUTO 7TH with MAJ held: '%s'", played);
+    fl_params.auto7 = 0;
+    fl_params.key = -1;
+    fl_params.transpose = 2;
+    play(60, FL_M_MAJ, 0.3f);
+    CHECK(!strcmp(played, "D"), "TRANSPOSE +2 on C: '%s'", played);
+    fl_params.transpose = 0;
+    fl_params.bass_oct = 1;
+    fl_post(FL_EV_ROOT_ON, 60, FL_M_MAJ);
+    run(0.1f);
+    CHECK(fl_view.bass_note == 48, "BASS OCT +1: bass %d, want 48", fl_view.bass_note);
+    fl_post(FL_EV_ROOT_OFF, 60, 0);
+    run(0.2f);
+    fl_params.bass_oct = 0;
+    fl_ext_bpm = 150.0f;                   /* an outside clock: its tempo, and Start from the top */
+    fl_post(FL_EV_LOOP_REC, 0, 0);
+    play(60, FL_M_MAJ, 0.5f);
+    play(62, FL_M_MIN, 0.5f);
+    fl_post(FL_EV_LOOP_REC, 0, 0);
+    run(0.05f);
+    CHECK(fl_view.loop_state == 2, "loop at an outside tempo: state %d", fl_view.loop_state);
+    CHECK(fl_view.loop_beats == 2 || fl_view.loop_beats == 3, "loop at 150 BPM: %d beats", fl_view.loop_beats);
+    fl_post(FL_EV_SYNC_STOP, 0, 0);
+    run(0.05f);
+    CHECK(fl_view.loop_state == 3, "outside Stop: state %d", fl_view.loop_state);
+    fl_post(FL_EV_SYNC_START, 0, 0);
+    run(0.02f);
+    CHECK(fl_view.loop_state == 2 && fl_view.loop_pos < 60, "outside Start: state %d at %d", fl_view.loop_state,
+          fl_view.loop_pos);
+    fl_post(FL_EV_LOOP_CLEAR, 0, 0);
+    fl_ext_bpm = 0.0f;
     CHECK(bad == 0, "%d samples NaN or out of range", bad);
     printf("peak %.3f, %s\n", peak, path);
     printf(fails ? "%d FAILED\n" : "all checks passed\n", fails);

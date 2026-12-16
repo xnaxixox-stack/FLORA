@@ -11,6 +11,30 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.6.0] - 2026-12-16
+
+- **Luces de las teclas**: los LED del FM-1 son de un solo color, así que las teclas de acorde se distinguen por
+  brillo: a media luz (más fuertes) y las fundamentales tenues. Se ajusta en SETUP: PANEL.
+- **HOME en PLAY abre los ajustes del FM-1** (SETUP), un toque por página, y vuelve a PLAY:
+  - **MIDI**: canal de entrada (ANY o 1 a 16), puerto de entrada (ANY, USB, JACK), canal de salida (o OFF) y THRU
+    del jack a USB.
+  - **CLOCK**: tempo propio o MIDI clock de entrada (USB, JACK o ANY), MIDI clock de salida por USB y Start / Stop
+    (de entrada y de salida, con el loop).
+  - **PANEL**: brillo de la pantalla (25 % a 100 %), luz de las teclas de acorde y de las fundamentales (OFF, C,
+    SCALE, ALL) y el brillo de lo tenue.
+  - **SYSTEM**: transposición (±12), afinación (±50 cents), la versión y RESET ALL.
+  - **HOME mantenido 1 s** es ahora el pánico (antes era HOME en PLAY).
+- **Más páginas al tocar otra vez un botón**:
+  - ENV → **FILTER ENV**: el filtro tiene su propia envolvente ADSR.
+  - LFO → **LFO SHAPE** (7 formas, sync al tempo, fade, retrig) → **LFO MOD** (trémolo, paneo, timbre y drift).
+  - EDIT → **OSC**: el motor del sonido, la onda, un **sub** una octava abajo y **ruido**.
+  - ARP → **ARP 2**: rango de 1 a 4 octavas, acento, humanizar y el sentido del rasgueo.
+  - SEL → **SCALE**: los modos (dórico, frigio, lidio, mixolidio, menor, locrio), acordes con séptima automática,
+    la octava del bajo y transposición.
+- Algunos sonidos aprovechan lo nuevo: DREAM PAD, STRINGS, SUNSET PAD, STRING MACH, BRASS y CHOIR con drift y fade;
+  JET PAD y CHIPTUNE con el timbre al tempo; DUB STAB y POLY SYNTH con sub; WURLY con paneo.
+- Los guardados de 0.1 a 0.5 se cargan y suenan igual: las funciones nuevas empiezan apagadas.
+
 ## [0.5.0] - 2026-12-16
 
 - **Pantalla de inicio animada**: una flor vectorial que se abre, con los pétalos en los colores de las perillas,

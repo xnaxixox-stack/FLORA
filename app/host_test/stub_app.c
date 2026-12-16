@@ -20,9 +20,37 @@ uint32_t plat_ms(void) { return now_ms; }
 uint32_t plat_keys(void) { return keys; }
 uint32_t plat_buttons(void) { return btns; }
 int32_t plat_enc(int r) { int32_t e = enc[r]; enc[r] = 0; return e; }
-void plat_lights(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int g) { (void)a; (void)b; (void)c; (void)d; (void)g; }
-void plat_lights_mid(uint32_t a, uint32_t b) { (void)a; (void)b; }
-int plat_midi_in(uint32_t *p, int *port) { (void)p; (void)port; return 0; }
+static uint32_t lit_keys, dim_keys, mid_keys, backlight = 16, dim_ns;
+void plat_lights(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int g) { (void)a; (void)c; (void)g; lit_keys = b; dim_keys = d; }
+void plat_lights_mid(uint32_t a, uint32_t b) { (void)a; mid_keys = b; }
+enum { PORT_USB, PORT_BLE, PORT_TRS };
+#define TO_BLE 2u
+#define PLAT_STORE_MAX 3840u
+static uint32_t midi_q[64], midi_qport[64], midi_qt[64], midi_qr, midi_qw, midi_from, midi_t24, ticks24, rt_n, rt_last;
+int plat_midi_in(uint32_t *p, int *port)
+{
+    if (midi_qr == midi_qw)
+        return 0;
+    *p = midi_q[midi_qr % 64];
+    *port = (int)midi_qport[midi_qr % 64];
+    midi_from = *port == PORT_USB ? TO_USB : *port == PORT_BLE ? TO_BLE : 0;
+    midi_t24 = midi_qt[midi_qr % 64];
+    midi_qr++;
+    return 1;
+}
+static void midi_push(uint32_t st, uint32_t d1, uint32_t d2, int port, uint32_t t24)   /* a message, for the app */
+{
+    midi_q[midi_qw % 64] = (st >> 4) | st << 8 | d1 << 16 | d2 << 24;
+    midi_qport[midi_qw % 64] = (uint32_t)port;
+    midi_qt[midi_qw % 64] = t24;
+    midi_qw++;
+}
+uint32_t plat_midi_in_from(void) { return midi_from; }
+uint32_t plat_midi_in_t24(void) { return midi_t24; }
+uint32_t plat_ticks24(void) { return ticks24; }
+int plat_midi_rt(uint32_t p) { rt_n++; rt_last = p; return 1; }
+void plat_backlight(uint32_t l) { backlight = l; }
+void plat_dim_ns(uint32_t ns) { dim_ns = ns; }
 void plat_midi_send(uint32_t p, uint32_t to) { (void)p; (void)to; midi_out_n++; }
 int plat_store_load(uint32_t o, void *d, uint32_t max) { (void)o; if (store_len < 0 || (uint32_t)store_len > max) return -1; memcpy(d, store, (size_t)store_len); return store_len; }
 int plat_store_save(uint32_t o, const void *s, uint32_t len) { (void)o; memcpy(store, s, len); store_len = (int)len; store_n++; return 0; }
@@ -197,14 +225,64 @@ int main(int argc, char **argv)
     expect("page", 2);
     step(1500);
     shot("env");
+    tap(B_ENV);                           /* ENV again: the filter's envelope */
+    expect("page", 14);
+    enc[EN_K1] = 20;
+    step(60);
+    step(1500);
+    shot("fenv");
+    enc[EN_K1] = -20;
+    step(60);
     tap(B_LFO);
     expect("page", 3);
     step(1500);
     shot("lfo");
+    tap(B_LFO);                           /* LFO again: its shape, sync, fade, retrigger */
+    expect("page", 15);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("lfoshape", 1);
+    enc[EN_K2] = 1;
+    step(60);
+    expect("lfosync", 1);
+    enc[EN_K3] = 40;
+    step(60);
+    step(1500);
+    shot("lfo_shape");
+    tap(B_LFO);                           /* and again: where else it goes */
+    expect("page", 16);
+    enc[EN_K1] = 50;
+    step(60);
+    enc[EN_K2] = 80;
+    step(60);
+    enc[EN_K4] = 30;
+    step(60);
+    CHECK(set.p.sound[set.p.preset].lfo_trem == 50 && set.p.sound[set.p.preset].drift == 18 + 30,
+          "LFO MOD: tremolo %d drift %d", set.p.sound[set.p.preset].lfo_trem, set.p.sound[set.p.preset].drift);
+    step(1500);
+    shot("lfo_mod");
+    tap(B_LFO);
+    expect("page", 0);
     tap(B_EDIT);
     expect("page", 4);
     step(1500);
     shot("edit");
+    tap(B_EDIT);                          /* EDIT again: the oscillator */
+    expect("page", 17);
+    enc[EN_K3] = 40;
+    step(60);
+    enc[EN_K4] = 20;
+    step(60);
+    step(1500);
+    shot("osc");
+    enc[EN_K1] = 1;
+    step(60);
+    expect("engine", 1);
+    enc[EN_K1] = -1;
+    step(60);
+    expect("engine", 0);
+    tap(B_EDIT);
+    expect("page", 0);
     tap(B_FX);
     expect("page", 1);
     step(1500);
@@ -281,6 +359,15 @@ int main(int argc, char **argv)
     enc[EN_K1] = -1;
     step(60);
     expect("perf", 1);
+    tap(B_ARP);                           /* ARP again: range, accent, humanize, the strum's way */
+    expect("page", 18);
+    enc[EN_K1] = 1;
+    step(60);
+    CHECK(set.p.arp_range == 3, "arp range %d", set.p.arp_range);
+    enc[EN_K3] = 40;
+    step(60);
+    step(1500);
+    shot("arp2");
     tap(B_ARP);
     expect("page", 0);
     /* SEQ: tempo, swing, length, click */
@@ -306,7 +393,17 @@ int main(int argc, char **argv)
     expect("page", 7);
     step(1500);
     shot("key");
+    tap(B_SEL);                           /* SEL again: the scale */
+    expect("page", 19);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("scale", 1);                   /* C dorian */
+    step(1500);
+    shot("scale");
+    enc[EN_K1] = -1;
+    step(60);
     tap(B_HOME);
+    expect("page", 0);
     /* GLO: MIDI */
     tap(B_GLO);
     expect("page", 8);
@@ -332,8 +429,105 @@ int main(int argc, char **argv)
         step(20);
         CHECK(set.p.sound[set.p.preset].attack == a0 + 3, "attack %d -> %d", a0, set.p.sound[set.p.preset].attack);
         tap(B_ENV);
+        tap(B_ENV);
         expect("page", 0);
     }
+    /* HOME on PLAY: the FM-1's settings, a tap each */
+    keys = 0;
+    step(300);
+    tap(B_HOME);
+    expect("page", 20);                   /* MIDI */
+    enc[EN_K1] = 1;
+    step(60);
+    expect("inch", 1);
+    midi_push(0x91, 69, 100, PORT_USB, 0);   /* channel 2: not ours now (C, held, still sounds) */
+    step(60);
+    CHECK(!strcmp((const char *)fl_view.name, "C"), "MIDI on another channel played: '%s'", fl_view.name);
+    midi_push(0x90, 69, 100, PORT_USB, 0);
+    step(60);
+    CHECK(!strcmp((const char *)fl_view.name, "Am"), "MIDI on channel 1: '%s'", fl_view.name);
+    midi_push(0x80, 69, 0, PORT_USB, 0);
+    step(300);
+    enc[EN_K4] = 1;                       /* THRU: the jack's on to USB */
+    step(60);
+    {
+        uint32_t n0 = midi_out_n;
+        midi_push(0xB0, 1, 64, PORT_TRS, 0);
+        step(30);
+        CHECK(midi_out_n == n0 + 1, "thru: %u sent", midi_out_n - n0);
+    }
+    step(1500);
+    shot("setup_midi");
+    tap(B_HOME);
+    expect("page", 21);                   /* CLOCK: from USB, 120 BPM */
+    enc[EN_K1] = 1;
+    step(60);
+    expect("clksrc", 1);
+    {
+        int i;
+        for (i = 0; i < 49; i++) {
+            ticks24 += 500000u;           /* 60 / (120 x 24) s at 24 MHz */
+            midi_push(0xF8, 0, 0, PORT_USB, ticks24);
+            step(6);
+        }
+    }
+    expect("extbpm", 120);
+    step(1500);
+    shot("setup_clock");
+    step(1200);                           /* the ticks stop: our own tempo again */
+    expect("extbpm", 0);
+    enc[EN_K1] = -1;
+    step(60);
+    enc[EN_K2] = 1;                       /* CLOCK OUT: 24 a beat at 96 BPM */
+    step(60);
+    {
+        int i;
+        rt_n = 0;
+        for (i = 0; i < 10000; i++)
+            app_tick_fast();
+        CHECK(rt_n == 38 || rt_n == 39, "clock out: %u ticks a second at 96 BPM", rt_n);
+        CHECK(rt_last == 0xF80Fu, "clock out packet %08x", rt_last);
+    }
+    enc[EN_K2] = -1;
+    step(60);
+    tap(B_HOME);
+    expect("page", 22);                   /* PANEL */
+    CHECK(mid_keys == 0xFFu && (dim_keys & ~0xFFu) == (((1u << 27) - 1u) & ~0xFFu),
+          "key lights: chord keys %x, roots %x", mid_keys, dim_keys);
+    enc[EN_K1] = -1;
+    step(60);
+    expect("screen", 15);
+    CHECK(backlight == 15, "backlight %u", backlight);
+    enc[EN_K1] = 1;
+    step(60);
+    enc[EN_K3] = -1;                      /* NOTE KEYS: the scale's (C major here) */
+    step(60);
+    CHECK((dim_keys >> 9 & 1u) && !(dim_keys >> 8 & 1u), "scale lights %x", dim_keys);   /* D4 yes, C#4 no */
+    enc[EN_K3] = 1;
+    step(60);
+    step(1500);
+    shot("setup_panel");
+    tap(B_HOME);
+    expect("page", 23);                   /* SYSTEM */
+    enc[EN_K1] = 1;
+    step(60);
+    expect("transpose", 1);
+    step(1500);
+    shot("setup_system");
+    enc[EN_K1] = -1;
+    step(60);
+    tap(B_HOME);
+    expect("page", 0);
+    keys = 1u << 19;                      /* HOME held a second: all notes off */
+    step(100);
+    keys = 0;
+    step(100);
+    btns |= 1u << B_HOME;
+    step(1100);
+    btns = 0;
+    step(60);
+    expect("notes", 0);
+    expect("page", 0);
     /* the looper from the panel */
     tap(B_REC);
     expect("loop", 1);
@@ -421,6 +615,28 @@ int main(int argc, char **argv)
         app_init();
         expect("octave", -1);
         expect("click", 0);
+    }
+    /* a 0.4 / 0.5 save (24 sounds of 32 bytes): every sound kept, sounding as it did */
+    {
+        static settings_2_t t;
+        int i;
+        memset(&t, 0, sizeof t);
+        t.magic = SET_MAGIC_2;
+        fl_defaults(&set.p);
+        memcpy(t.head, &set.p, 24);
+        t.head[4] = 2;                    /* octave +2 */
+        for (i = 0; i < FL_NPRESETS; i++)
+            memcpy(t.sound[i], &FL_FACTORY[i], 26);
+        t.sound[3][7] = 77;               /* POLY SYNTH's decay, edited */
+        memcpy(store, &t, sizeof t);
+        store_len = (int)sizeof t;
+        memset(&set, 0, sizeof set);
+        app_init();
+        expect("octave", 2);
+        CHECK(set.p.sound[3].decay == 77 && set.p.sound[3].f_decay == 77 && set.p.sound[3].sub == 0 &&
+              set.p.sound[3].drift == 0, "0.5 save: decay %d f_decay %d sub %d drift %d", set.p.sound[3].decay,
+              set.p.sound[3].f_decay, set.p.sound[3].sub, set.p.sound[3].drift);
+        CHECK(set.p.arp_range == 2 && set.d.chord_led == 2 && set.d.backlight == 16, "0.5 save: the new as new");
     }
     printf("screen strips drawn: %u, last said: %s\n", draws, said);
     printf(fails ? "%d FAILED\n" : "app checks passed\n", fails);
