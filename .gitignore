@@ -1,3 +1,5 @@
 app/build/
 build/
 .venv/
+/firmware.json
+/app/web/
