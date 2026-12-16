@@ -26,7 +26,7 @@ typedef struct {
     uint8_t clk_src;                     /* the tempo: 0 its own, 1 MIDI clock from USB, 2 from the jack, 3 either */
     uint8_t clk_out;                     /* MIDI clock out to USB (24 a beat) */
     uint8_t transport;                   /* Start / Stop: in (from the clock source) and out (with the clock) */
-    uint8_t backlight;                   /* the screen, 4..16 (a quarter .. full) */
+    uint8_t backlight;                   /* the screen, 8..16 (half .. full) */
     uint8_t chord_led;                   /* the chord keys' light: 0 off, 1 dim, 2 bright */
     uint8_t note_led;                    /* the root keys': 0 off, 1 the C, 2 the key's scale, 3 all */
     uint8_t glow;                        /* the dim lights, 1..8 */
@@ -168,6 +168,10 @@ void app_tick_fast(void)                 /* 10 kHz: the clock's ticks on time */
 }
 
 /* --------------------------------------------------------------- settings --- */
+/* the screen no darker than half: below, the backlight is dark for long gaps between its pulses (a quarter: 0.3 ms),
+ * near where the FM-1's backlight driver latches (fm1-base plat_fm1.c: 0.5 ms; some units sooner) */
+#define BL_MIN 8u
+
 static void dev_defaults(fm1_setup_t *d)
 {
     static const fm1_setup_t zero;
@@ -251,6 +255,8 @@ static void settings_load(void)
 
 static void panel_apply(void)            /* the screen's brightness and the dim lights, as set */
 {
+    if (set.d.backlight < BL_MIN)        /* (0.6.0 went down to a quarter) */
+        set.d.backlight = BL_MIN;
     plat_backlight(set.d.backlight);
     plat_dim_ns(500u * set.d.glow);
 }
@@ -278,6 +284,7 @@ static struct {
     uint32_t home_t;                     /* when HOME went down */
     uint8_t home_down;                   /* HOME held and not acted on yet */
     uint32_t enc_t[NE];                  /* the last turn: fast turns step further */
+    int8_t enc_dir[NE];                  /* its way, +1 / -1 */
     uint8_t page;                        /* the page on screen (PG_*): a page button enters it, again or HOME leaves */
     int32_t reset;                       /* SAVE's K4: 0..100, a sound back to the factory at 100 */
     uint8_t splash;                      /* the flower on screen, since splash_t0 */
@@ -682,7 +689,7 @@ static float knob_get(int pg, int k, char *t)
     case PG_PANEL * 4 + 0:
         int_text(set.d.backlight * 100 / 16, t);
         text_cat(t, "%");
-        return (float)(set.d.backlight - 4) / 12.0f;
+        return (float)(set.d.backlight - BL_MIN) / (float)(16 - BL_MIN);
     case PG_PANEL * 4 + 1:
         text_cat(t, LED3[set.d.chord_led]);
         return (float)set.d.chord_led / 2.0f;
@@ -699,10 +706,10 @@ static float knob_get(int pg, int k, char *t)
 
 static void wave_turn(int32_t d);
 
-static void knob_turn(int page, int k, int32_t d)
+static void knob_turn(int page, int k, int32_t d, int32_t det)
 {
     char t[16];
-    int32_t one = d > 0 ? 1 : -1;        /* a choice moves one at a time, however fast */
+    int32_t one = det > 0 ? 1 : -1;      /* a choice moves one at a time, however fast */
     uint8_t *v = knob_ref(page, k);
     fl_sound_t *sd = &set.p.sound[set.p.preset];
     if (v && !(page == PG_LFO && k == 2 && sd->lfo_sync)) {
@@ -849,7 +856,7 @@ static void knob_turn(int page, int k, int32_t d)
         set.p.tune = (int8_t)clamp(set.p.tune + d, -50, 50);
         break;
     case PG_SYS * 4 + 3:                 /* turned all the way: everything as it came (SAVE keeps it) */
-        ui.reset = clamp(ui.reset + d * 3, 0, 100);
+        ui.reset = clamp(ui.reset + det * 4, 0, 100);   /* 25 detents, however fast: never by accident */
         if (ui.reset >= 100) {
             settings_defaults();
             ui.reset = 0;
@@ -896,7 +903,7 @@ static void knob_turn(int page, int k, int32_t d)
         set.p.bpm = (uint8_t)clamp(set.p.bpm + d, 40, 240);
         break;
     case PG_PANEL * 4 + 0:
-        set.d.backlight = (uint8_t)clamp(set.d.backlight + one, 4, 16);
+        set.d.backlight = (uint8_t)clamp(set.d.backlight + one, BL_MIN, 16);
         panel_apply();
         break;
     case PG_PANEL * 4 + 1:
@@ -910,7 +917,7 @@ static void knob_turn(int page, int k, int32_t d)
         panel_apply();
         break;
     case PG_SAVE * 4 + 3:                /* turned all the way: the sound as it came */
-        ui.reset = clamp(ui.reset + d * 4, 0, 100);
+        ui.reset = clamp(ui.reset + det * 4, 0, 100);
         if (ui.reset >= 100) {
             set.p.sound[set.p.preset] = FL_FACTORY[set.p.preset];
             ui.reset = 0;
@@ -1145,8 +1152,10 @@ static void input(void)
         int32_t step;
         if ((e = plat_enc((int)k)) == 0)
             continue;
-        step = now - ui.enc_t[k] < 40u ? 4 : 1;     /* fast turns go further */
+        /* fast turns go further, only while they keep their way: a turn back is never multiplied */
+        step = now - ui.enc_t[k] < 40u && (e > 0) == (ui.enc_dir[k] > 0) ? 4 : 1;
         ui.enc_t[k] = now;
+        ui.enc_dir[k] = (int8_t)(e > 0 ? 1 : -1);
         switch (k) {
         case EN_SELECT:
             set.p.key = (int8_t)clamp(set.p.key + e, -1, 11);
@@ -1168,7 +1177,7 @@ static void input(void)
             app_say("SOUND", FL_PRESET_NAME[set.p.preset]);
             break;
         default:
-            knob_turn(pg, (int)(k - EN_K1), e * step);
+            knob_turn(pg, (int)(k - EN_K1), e * step, e);
             break;
         }
     }
@@ -1187,6 +1196,8 @@ static void input(void)
         /* the chord keys and the roots told apart by their light (one colour: by how bright): by default the chord
          * keys at the half level, the roots dim; a key held, lit */
         uint32_t held = keys | ui.midi_mods;
+        if (plat_backlight_level() != set.d.backlight)   /* the screen as set, always (a lost write, a start) */
+            panel_apply();
         uint32_t dimk = note_keys() | (set.d.chord_led == 1 ? MOD_MASK : 0u);
         plat_lights(lit, held, 0, dimk & ~held, 1);
         plat_lights_mid(half, set.d.chord_led == 2 ? MOD_MASK & ~held : 0u);

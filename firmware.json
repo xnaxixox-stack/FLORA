@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "flora",
+  "name": "FLORA",
+  "author": "xnaxixox-stack",
+  "license": "MPL-2.0",
+  "tagline": "a chord machine for the FM-1",
+  "description": "FLORA turns the FM-1 into a chord machine. The eight lowest keys are chord buttons (dim, minor, major, sus, 6, m7, maj7, 9), the rest pick the root; chords are voiced and led smoothly from one to the next, with a separate bass voice. Strum them, arpeggiate them or play them in rhythmic patterns, loop a progression, and play them on 24 sounds with chorus, delay and reverb of several types and an LFO of seven shapes. MIDI in and out over USB, MIDI clock in and out, and the FM-1's own settings (channels, ports, clock, screen and key lights).",
+  "tags": ["synth", "chords", "midi"],
+  "source": "https://github.com/xnaxixox-stack/FLORA",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["usb-audio-in", "usb-audio-out", "screen-reader"]
+  },
+  "credits": "Built on fm1-base and felucca-bsp."
+}

@@ -50,6 +50,7 @@ uint32_t plat_midi_in_t24(void) { return midi_t24; }
 uint32_t plat_ticks24(void) { return ticks24; }
 int plat_midi_rt(uint32_t p) { rt_n++; rt_last = p; return 1; }
 void plat_backlight(uint32_t l) { backlight = l; }
+uint32_t plat_backlight_level(void) { return backlight; }
 void plat_dim_ns(uint32_t ns) { dim_ns = ns; }
 void plat_midi_send(uint32_t p, uint32_t to) { (void)p; (void)to; midi_out_n++; }
 int plat_store_load(uint32_t o, void *d, uint32_t max) { (void)o; if (store_len < 0 || (uint32_t)store_len > max) return -1; memcpy(d, store, (size_t)store_len); return store_len; }
@@ -498,8 +499,46 @@ int main(int argc, char **argv)
     step(60);
     expect("screen", 15);
     CHECK(backlight == 15, "backlight %u", backlight);
-    enc[EN_K1] = 1;
+    {                                     /* all the way down: half, not darker */
+        int i;
+        for (i = 0; i < 12; i++) {
+            enc[EN_K1] = -1;
+            step(60);
+        }
+    }
+    expect("screen", 8);
+    enc[EN_K1] = 1;                       /* and back up, a detent at a time, and fast */
     step(60);
+    expect("screen", 9);
+    enc[EN_K1] = 1;
+    step(10);
+    enc[EN_K1] = 1;
+    step(10);
+    expect("screen", 11);
+    {
+        int i;
+        for (i = 0; i < 8; i++) {
+            enc[EN_K1] = 1;
+            step(60);
+        }
+    }
+    expect("screen", 16);
+    CHECK(backlight == 16, "backlight %u", backlight);
+    enc[EN_K2] = -1;                      /* CHORD KEYS down and up again */
+    step(60);
+    enc[EN_K2] = -1;
+    step(60);
+    expect("chordled", 0);
+    enc[EN_K2] = 1;
+    step(60);
+    enc[EN_K2] = 1;
+    step(60);
+    expect("chordled", 2);
+    enc[EN_K4] = -1;                      /* DIM LIGHTS down and up */
+    step(60);
+    enc[EN_K4] = 1;
+    step(60);
+    CHECK(set.d.glow == 3 && dim_ns == 1500u, "glow %d, %u ns", set.d.glow, dim_ns);
     enc[EN_K3] = -1;                      /* NOTE KEYS: the scale's (C major here) */
     step(60);
     CHECK((dim_keys >> 9 & 1u) && !(dim_keys >> 8 & 1u), "scale lights %x", dim_keys);   /* D4 yes, C#4 no */
@@ -512,8 +551,39 @@ int main(int argc, char **argv)
     enc[EN_K1] = 1;
     step(60);
     expect("transpose", 1);
+    enc[EN_K1] = -1;                      /* down past 0 and up again */
+    step(60);
+    enc[EN_K1] = -1;
+    step(60);
+    expect("transpose", -1);
+    enc[EN_K1] = 1;
+    step(60);
+    enc[EN_K1] = 1;
+    step(60);
+    expect("transpose", 1);
+    enc[EN_K2] = -3;
+    step(60);
+    enc[EN_K2] = 5;
+    step(60);
+    CHECK(set.p.tune == 2, "tune %d", set.p.tune);
+    {                                     /* RESET ALL: a quick flick does not reach it */
+        int i;
+        for (i = 0; i < 10; i++) {
+            enc[EN_K4] = 1;
+            step(6);
+        }
+        expect("transpose", 1);
+        CHECK(ui.reset > 0 && ui.reset < 100, "reset at %d", ui.reset);
+        for (i = 0; i < 10; i++) {
+            enc[EN_K4] = -1;
+            step(6);
+        }
+        CHECK(ui.reset == 0, "reset back to %d", ui.reset);
+    }
     step(1500);
     shot("setup_system");
+    enc[EN_K2] = -2;
+    step(60);
     enc[EN_K1] = -1;
     step(60);
     tap(B_HOME);

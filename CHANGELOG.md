@@ -11,6 +11,17 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.6.1] - 2026-12-16
+
+- **SETUP: PANEL**: el brillo de pantalla va de 50 % a 100 % (antes bajaba a 25 %). Por debajo de la mitad, el
+  driver de la luz del FM-1 queda apagado entre pulsos casi el tiempo en que se traba, y en algunas unidades
+  puede no volver a subir hasta apagar y encender. FLORA vuelve a aplicar el brillo guardado si el aparato lo pierde.
+- **Las perillas al cambiar de sentido**: la aceleración (girar rápido avanza de 4 en 4) ya no se aplica al
+  devolver la perilla; antes, un giro rápido hacia un lado seguido de uno hacia el otro podía multiplicar el
+  regreso.
+- **RESET ALL (SYSTEM) y RESET (SAVE)** necesitan 25 clics de K4, rápidos o lentos: un giro rápido ya no borra
+  todo por accidente.
+
 ## [0.6.0] - 2026-12-16
 
 - **Luces de las teclas**: los LED del FM-1 son de un solo color, así que las teclas de acorde se distinguen por

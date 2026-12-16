@@ -94,7 +94,7 @@ demás.
 | --- | --- | --- | --- | --- |
 | **MIDI** | IN CHANNEL: ANY o 1 a 16 | IN PORT: ANY, USB, JACK (TRS) | OUT CHANNEL: OFF o 1 a 16 (el bajo sale por el siguiente) | THRU: lo que entra por el jack sale por USB |
 | **CLOCK** | TEMPO FROM: OWN (el propio), USB, JACK o ANY (MIDI clock de entrada) | CLOCK OUT: MIDI clock por USB (24 por negra) | START / STOP: con el clock; de salida, el PLAY del loop manda Start y Stop; de entrada, Start reinicia el loop y el arpegio desde el principio, Stop lo para, Continue lo sigue | TEMPO |
-| **PANEL** | SCREEN: brillo de la pantalla, 25 % a 100 % | CHORD KEYS: luz de las teclas de acorde, OFF, LOW, HIGH | NOTE KEYS: luz de las fundamentales, OFF, C, SCALE, ALL | DIM LIGHTS: brillo de lo tenue, 1 a 8 |
+| **PANEL** | SCREEN: brillo de la pantalla, 50 % a 100 % | CHORD KEYS: luz de las teclas de acorde, OFF, LOW, HIGH | NOTE KEYS: luz de las fundamentales, OFF, C, SCALE, ALL | DIM LIGHTS: brillo de lo tenue, 1 a 8 |
 | **SYSTEM** | TRANSPOSE: −12 a +12 semitonos | TUNE: −50 a +50 cents | (la versión) | RESET ALL: girar hasta el final vuelve todo a fábrica (SAVE lo guarda) |
 
 Con un clock de entrada, la barra de arriba dice **EXT** y el tempo que llega; si el clock se detiene más de un
