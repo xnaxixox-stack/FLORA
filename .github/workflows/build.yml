@@ -1,0 +1,83 @@
+# FLORA's firmware, built on every push to main (and by hand): the package for the FM-1 as an artifact to download.
+# The toolchain and the SDK files come pinned by fm1-base (base/tools/toolchain.lock), as in its own host tests.
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Engine and panel tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: FLORA's own tests (no fm1-base)
+        env:
+          SKIP_SIM: "1"
+        run: sh tests/run_tests.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: flora-demo-wav
+          path: app/build/test/flora_demo.wav
+
+  firmware:
+    name: FM-1 package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive                 # fm1-base in base/, felucca-bsp in base/bsp/
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+
+      - name: fm1-base's Python packages (uv.lock, hash-checked)
+        working-directory: base
+        run: uv sync --frozen --group extras
+
+      - name: The fonts' text shaping (Pillow's raqm)
+        run: sudo apt-get install -y -qq libfribidi0
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: base/.toolchain/downloads
+          key: tools-${{ runner.os }}-${{ hashFiles('base/tools/toolchain.lock') }}
+
+      - name: The pinned JieLi toolchain and SDK files
+        working-directory: base
+        run: tools/setup_toolchain.sh --only jieli,ac79-sdk,node
+
+      - name: Build the package
+        run: ./build.sh
+
+      - name: Host simulator (fm1-base) with FLORA's script
+        env:
+          PYTHON: base/.venv/bin/python
+        run: |
+          ./build.sh --host
+          app/build/host/flora_host app/tests/basic.txt app/build/host
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: always()
+        with:
+          name: flora-firmware
+          path: |
+            app/build/*.fwsc
+            app/build/*.bin
+            app/build/firmware.json
+            app/build/host/*.png
+            app/build/host/*.wav
+          if-no-files-found: warn

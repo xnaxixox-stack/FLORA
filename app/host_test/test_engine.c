@@ -1,0 +1,256 @@
+/* FLORA engine checks on a computer: chord theory, voice leading, the player and a demo WAV.
+ *   cc -std=c99 -O2 -DFLORA_TEST -I. host_test/test_engine.c flora_engine.c -o test_engine && ./test_engine out_dir */
+#include "flora_engine.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
+#include <math.h>
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static void name_is(uint32_t mods, int root, int key, const char *want)
+{
+    char got[16];
+    fl_chord_name(mods, root, key, got);
+    CHECK(!strcmp(got, want), "name mods=%02x root=%d key=%d: got '%s' want '%s'", mods, root, key, got, want);
+}
+
+static void iv_is(uint32_t mods, int root, int key, const char *want)
+{
+    int8_t iv[8];
+    char got[64] = "";
+    int n = fl_chord_intervals(mods, root, key, iv), i;
+    for (i = 0; i < n; i++)
+        sprintf(got + strlen(got), "%s%d", i ? " " : "", iv[i]);
+    CHECK(!strcmp(got, want), "iv mods=%02x root=%d: got '%s' want '%s'", mods, root, got, want);
+}
+
+/* ---- WAV ---- */
+static FILE *wav;
+static uint32_t wav_frames;
+static void wav_open(const char *path)
+{
+    static const uint8_t hdr[44] = {0};
+    wav = fopen(path, "wb");
+    fwrite(hdr, 1, 44, wav);
+    wav_frames = 0;
+}
+static void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static void wav_close(void)
+{
+    uint8_t h[44];
+    uint32_t bytes = wav_frames * 4u;
+    memcpy(h, "RIFF", 4); put32(h + 4, 36 + bytes); memcpy(h + 8, "WAVEfmt ", 8); put32(h + 16, 16);
+    h[20] = 1; h[21] = 0; h[22] = 2; h[23] = 0; put32(h + 24, 44100); put32(h + 28, 44100 * 4); h[32] = 4; h[33] = 0;
+    h[34] = 16; h[35] = 0; memcpy(h + 36, "data", 4); put32(h + 40, bytes);
+    fseek(wav, 0, SEEK_SET);
+    fwrite(h, 1, 44, wav);
+    fclose(wav);
+}
+
+static float peak;
+static int bad;
+static double render_s;
+static uint64_t rendered;
+static void run(float seconds)             /* render in 256-frame blocks, as the FM-1 does */
+{
+    static float buf[512];
+    int16_t pcm[512];
+    uint32_t blocks = (uint32_t)(seconds * 44100.0f / 256.0f), b, i;
+    for (b = 0; b < blocks; b++) {
+        clock_t t0 = clock();
+        fl_render(buf, 256);
+        render_s += (double)(clock() - t0) / CLOCKS_PER_SEC;
+        rendered += 256;
+        for (i = 0; i < 512; i++) {
+            float x = buf[i];
+            if (x != x || x > 1.0001f || x < -1.0001f)
+                bad++;
+            if (fabsf(x) > peak)
+                peak = fabsf(x);
+            pcm[i] = (int16_t)(x * 32000.0f);
+        }
+        if (wav)
+            fwrite(pcm, 2, 512, wav);
+        wav_frames += 256;
+    }
+}
+
+#define KEY_C4 60
+static char played[16];                   /* the chord's name while it sounded */
+static void play(int root, uint32_t mods, float len)
+{
+    int i;
+    fl_post(FL_EV_MODS, 0, (uint8_t)mods);
+    fl_post(FL_EV_ROOT_ON, (uint8_t)root, (uint8_t)mods);
+    run(len * 0.9f);
+    for (i = 0; i < 16; i++)
+        played[i] = fl_view.name[i];
+    fl_post(FL_EV_ROOT_OFF, (uint8_t)root, 0);
+    fl_post(FL_EV_MODS, 0, 0);
+    run(len * 0.1f);
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : ".";
+    char path[512];
+
+    /* ---- chord theory ---- */
+    iv_is(0, 0, -1, "0 4 7");
+    iv_is(FL_M_MIN, 9, -1, "0 3 7");
+    iv_is(FL_M_MAJ | FL_M_M7, 0, -1, "0 4 7 11");
+    iv_is(FL_M_MIN | FL_M_m7 | FL_M_9, 9, -1, "0 3 7 10 14");
+    iv_is(FL_M_DIM | FL_M_6, 11, -1, "0 3 6 9");
+    iv_is(FL_M_SUS | FL_M_m7, 7, -1, "0 5 7 10");
+    iv_is(FL_M_MAJ | FL_M_MIN, 0, -1, "0 4 8");
+    iv_is(0, 2, 0, "0 3 7");                       /* KEY C: D is minor */
+    iv_is(0, 11, 0, "0 3 6");                      /* B diminished */
+    iv_is(FL_M_m7, 0, 0, "0 4 7 11");              /* KEY C, a seventh on C: maj7 */
+    iv_is(FL_M_M7, 7, 0, "0 4 7 10");              /* on G: dominant */
+    iv_is(FL_M_MAJ, 2, 0, "0 4 7");                /* a button held wins over the key */
+    name_is(0, 0, -1, "C");
+    name_is(FL_M_MIN, 9, -1, "Am");
+    name_is(FL_M_MAJ | FL_M_M7, 5, -1, "Fmaj7");
+    name_is(FL_M_m7, 7, -1, "G7");
+    name_is(FL_M_MIN | FL_M_m7 | FL_M_9, 2, -1, "Dm9");
+    name_is(FL_M_DIM | FL_M_m7, 11, -1, "Bm7b5");
+    name_is(FL_M_DIM | FL_M_6, 11, -1, "Bdim7");
+    name_is(FL_M_SUS | FL_M_m7, 7, -1, "G7sus4");
+    name_is(FL_M_6 | FL_M_9, 0, -1, "C6/9");
+    name_is(FL_M_9, 0, -1, "Cadd9");
+    name_is(FL_M_MAJ | FL_M_MIN, 8, -1, "Abaug");
+    name_is(0, 4, 0, "Em");
+    name_is(FL_M_m7, 11, 0, "Bm7b5");
+    name_is(FL_M_m7 | FL_M_9, 4, 0, "Em7b9");
+
+    /* ---- voice leading: C -> F -> G -> C stays near, moves little ---- */
+    {
+        int8_t iv[8];
+        uint8_t prev[8], cur[8];
+        int np = 0, n, k, roots[] = {0, 5, 7, 0, 9, 2, 7, 0};
+        int maxmove = 0;
+        for (k = 0; k < 8; k++) {
+            int nn = fl_chord_intervals(k == 4 || k == 5 ? FL_M_MIN : 0, roots[k], -1, iv), sum = 0, j, mv = 0;
+            n = fl_voice_chord(iv, nn, roots[k], 62, FL_VOICING_CLOSE, prev, np, cur);
+            CHECK(n == 3, "voicing count %d", n);
+            for (j = 0; j < n; j++)
+                sum += cur[j];
+            CHECK(abs(sum / n - 62) <= 7, "voicing drifts: mean %d", sum / n);
+            if (np) {
+                for (j = 0; j < n; j++) {
+                    int d = 99, q;
+                    for (q = 0; q < np; q++)
+                        d = abs(cur[j] - prev[q]) < d ? abs(cur[j] - prev[q]) : d;
+                    mv += d;
+                }
+                if (mv > maxmove)
+                    maxmove = mv;
+            }
+            memcpy(prev, cur, (size_t)n);
+            np = n;
+        }
+        CHECK(maxmove <= 6, "voice leading moves %d semitones in total at worst", maxmove);
+        printf("voice leading: worst total move %d semitones\n", maxmove);
+    }
+
+    /* ---- the player: a demo through every sound and mode ---- */
+    fl_defaults(&fl_params);
+    CHECK(fl_params_valid(&fl_params), "defaults invalid");
+    fl_init();
+    snprintf(path, sizeof path, "%s/flora_demo.wav", dir);
+    wav_open(path);
+    {
+        static const struct { int root; uint32_t mods; } PROG[4] = {
+            {KEY_C4 + 5, FL_M_MAJ | FL_M_M7},              /* Fmaj7 */
+            {KEY_C4 + 4, FL_M_MIN | FL_M_m7},              /* Em7 */
+            {KEY_C4 + 2, FL_M_MIN | FL_M_m7 | FL_M_9},     /* Dm9 */
+            {KEY_C4, FL_M_MAJ | FL_M_M7 | FL_M_9},         /* Cmaj9 */
+        };
+        static const uint8_t PERF_FOR[FL_NPRESETS] = {FL_PERF_CHORD, FL_PERF_STRUM, FL_PERF_PATTERN, FL_PERF_UP,
+                                                      FL_PERF_UPDOWN, FL_PERF_CHORD, FL_PERF_CHORD, FL_PERF_RANDOM};
+        int p, c;
+        for (p = 0; p < FL_NPRESETS; p++) {
+            fl_params.preset = (uint8_t)p;
+            fl_params.perf = PERF_FOR[p];
+            fl_params.rate = p == 2 ? 40 : 64;
+            fl_params.voicing = (uint8_t)(p % FL_NVOICING);
+            fl_params.bass = p == 3 ? 2 : 1;
+            for (c = 0; c < 4; c++) {
+                play(PROG[c].root, PROG[c].mods, 1.25f);
+                {
+                    static const char *const WANT[4] = {"Fmaj7", "Em7", "Dm9", "Cmaj9"};
+                    CHECK(!strcmp(played, WANT[c]), "progression: '%s' want '%s'", played, WANT[c]);
+                }
+            }
+            run(0.8f);
+        }
+    }
+    /* hold + looper: record two chords, play the loop back */
+    fl_params.preset = 0;
+    fl_params.perf = FL_PERF_CHORD;
+    fl_params.hold = 1;
+    fl_post(FL_EV_LOOP_REC, 0, 0);
+    run(0.05f);
+    CHECK(fl_view.loop_state == 1, "loop not recording");
+    play(KEY_C4 + 9, FL_M_MIN | FL_M_m7, 1.25f);   /* Am7, 2 beats at 96 */
+    play(KEY_C4 + 2, FL_M_MAJ | FL_M_m7, 1.25f);   /* D7 */
+    fl_post(FL_EV_LOOP_REC, 0, 0);
+    run(0.05f);
+    CHECK(fl_view.loop_state == 2, "loop not playing: %d", fl_view.loop_state);
+    CHECK(fl_view.loop_beats == 4, "loop beats %d, want 4", fl_view.loop_beats);
+    {
+        int saw_am = 0, saw_d = 0, k;
+        for (k = 0; k < 60; k++) {
+            run(0.1f);
+            if (!strcmp((const char *)fl_view.name, "Am7"))
+                saw_am = 1;
+            if (!strcmp((const char *)fl_view.name, "D7"))
+                saw_d = 1;
+        }
+        CHECK(saw_am && saw_d, "loop did not replay both chords (%d %d)", saw_am, saw_d);
+    }
+    fl_post(FL_EV_LOOP_PLAY, 0, 0);
+    run(0.1f);
+    CHECK(fl_view.loop_state == 3, "loop not stopped");
+    /* hold: the last live chord keeps sounding */
+    CHECK(fl_view.nnotes > 0, "hold: nothing sounds");
+    fl_params.hold = 0;
+    fl_post(FL_EV_HOLD_OFF, 0, 0);
+    run(2.5f);
+    CHECK(fl_view.nnotes == 0, "hold off: still a chord");
+    CHECK(fl_view.active_voices == 0, "voices still sounding: %d", fl_view.active_voices);
+    /* chord buttons let go just before the root: the chord does not change at the release */
+    {
+        uint32_t serial;
+        fl_post(FL_EV_MODS, 0, FL_M_MIN);
+        fl_post(FL_EV_ROOT_ON, KEY_C4 + 9, FL_M_MIN);
+        run(0.3f);
+        serial = fl_view.serial;
+        fl_post(FL_EV_MODS, 0, 0);
+        run(0.02f);
+        fl_post(FL_EV_ROOT_OFF, KEY_C4 + 9, 0);
+        run(0.02f);
+        CHECK(fl_view.serial == serial + 1, "chord changed on the button's release (%u -> %u)", serial, fl_view.serial);
+        run(1.0f);
+    }
+    wav_close();
+    wav = 0;
+
+    /* cost: every voice busy, the heaviest sound */
+    fl_params.preset = 6;
+    fl_params.perf = FL_PERF_CHORD;
+    render_s = 0;
+    rendered = 0;
+    fl_post(FL_EV_ROOT_ON, KEY_C4, FL_M_MAJ | FL_M_M7 | FL_M_9 | FL_M_6);
+    run(5.0f);
+    printf("render cost here: %.2f%% of real time (strings, %d voices)\n",
+           100.0 * render_s / ((double)rendered / 44100.0), fl_view.active_voices);
+
+    CHECK(bad == 0, "%d samples NaN or out of range", bad);
+    printf("peak %.3f, %s\n", peak, path);
+    printf(fails ? "%d FAILED\n" : "all checks passed\n", fails);
+    return fails != 0;
+}

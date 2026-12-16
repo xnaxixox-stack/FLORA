@@ -1,0 +1,16 @@
+# FLORA's build settings (fm1-base tools/build.py)
+name = "FLORA"
+id_prefix = "FM-1_71"          # package identity: dev FM-1_7100, releases FM-1_71XXYYZZ (check it is free on the hubs)
+usb_manufacturer = "FLORA"
+usb_product = "FLORA FM-1"
+o2 = ["flora_engine.c"]        # the engine, its own unit at -O2
+words = "words.tsv"
+font_full = ["L"]              # lower case in the big font: chord names (Am7, Cmaj9, Bm7b5)
+# the site and firmware.json
+tagline = "a chord machine for the FM-1"
+repo = "https://github.com/xnaxixox-stack/FLORA"
+licence = "MPL-2.0"
+credits = "Built on fm1-base and felucca-bsp."
+author = "xnaxixox-stack"
+description = "FLORA turns the FM-1 into a chord machine. The eight lowest keys are chord buttons (dim, minor, major, sus, 6, m7, maj7, 9), the rest pick the root; chords are voiced and led smoothly from one to the next, with a separate bass voice. Strum them, arpeggiate them or play them in rhythmic patterns, loop a progression, and play them on eight sounds: pad, electric piano, reed piano, poly synth, glass, organ, strings and pluck, with chorus, delay and reverb. MIDI in and out over USB."
+tags = ["synth", "chords", "midi"]

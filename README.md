@@ -1,0 +1,170 @@
+# FLORA: una máquina de acordes para el M-VAVE FM-1
+
+FLORA es un firmware alternativo para el **M-VAVE FM-1** que lo convierte en un instrumento de acordes,
+inspirado en el flujo de trabajo de la Orchid (el sintetizador de acordes de Telepathic Instruments, la empresa de Kevin Parker).
+Con la mano izquierda eliges el **tipo de acorde** y con la derecha la **fundamental**. FLORA arma el acorde,
+lo enlaza suavemente con el anterior (voice leading), le pone un bajo debajo y lo toca como pad, rasgueado, arpegio o
+patrón rítmico.
+
+Es un proyecto propio e independiente: no usa código, sonidos ni marca de la Orchid.
+
+Está construido sobre [fm1-base](https://github.com/charlesvestal/fm1-base) (MPL-2.0), la plataforma abierta de la
+comunidad para firmwares del FM-1 (pantalla, teclas, LEDs, audio, MIDI, guardado, instalador).
+
+## Cómo se toca
+
+```
+ F3   F#3  G3   G#3  A3   A#3  B3   C4  │ C#4 ........................ G5
+ DIM  MIN  MAJ  SUS  6    m7   M7   9   │ fundamentales (19 teclas)
+ └──── tipo ──────┘  └── extensiones ─┘ │
+```
+
+* Mantén pulsados uno o más **botones de acorde** (las 8 teclas graves, que brillan tenues) y toca una **fundamental**.
+  También funciona al revés: primero la fundamental y luego los botones; el acorde cambia en el momento.
+* Sin botón de tipo suena **mayor**. **MAJ + MIN** a la vez da **aumentado**.
+* Las extensiones se combinan: `MIN + m7 + 9` = **m9**, `MAJ + M7 + 9` = **maj9**, `DIM + m7` = **m7b5**,
+  `DIM + 6` = **dim7**, `6 + 9` = **6/9**, `SUS + m7` = **7sus4**.
+* **Modo tonalidad (KEY)**: con una tonalidad elegida y sin botón de tipo, cada fundamental toca el acorde
+  diatónico de esa tonalidad (en Do: C, Dm, Em, F, G, Am, Bdim). Además, m7 o M7 añaden la séptima diatónica
+  (Cmaj7, Dm7, G7, Bm7b5...). Un botón de tipo pulsado siempre manda sobre la tonalidad.
+* Si sueltas los botones de acorde un instante antes que la fundamental, el acorde no cambia: FLORA espera 60 ms
+  antes de aplicar lo que sueltas.
+* El **MIDI de entrada** (USB o TRS, cualquier canal) funciona igual: las notas F3 a C4 son botones de acorde y el
+  resto son fundamentales. Así puedes tocarlo desde un teclado externo.
+
+### Botones
+
+| Botón | Qué hace |
+| --- | --- |
+| **ARP** | Modo de interpretación: CHORD → STRUM → ARP UP → ARP DOWN → ARP U/D → ARP RND → PATTERN |
+| **SEQ** | HOLD: el acorde sigue sonando al soltar, hasta el siguiente |
+| **REC** | Looper: arma la grabación, que empieza con el primer acorde. Otro REC cierra el loop (redondeado a tiempos) y lo reproduce. **REC mantenido 1 s**: borra el loop |
+| **PLAY** | Para o reanuda el loop |
+| **SEL** | Bajo: OFF / ROOT / PULSE (fundamental y octava en corcheas) |
+| **GLO** | MIDI OUT activado o desactivado (las notas generadas salen por USB: acordes por el canal 1, bajo por el canal 2) |
+| **HOME** | Apaga todas las notas (pánico) |
+| **SAVE** | Guarda todo, incluidos los 8 sonidos editados (se ilumina si hay cambios) |
+| **OCT− / OCT+** | Registro de los acordes (±2 octavas) |
+| **FX / ENV / LFO / EDIT** (mantenidos) | Cambian lo que hacen K1 a K4 (ver abajo) |
+
+### Encoders
+
+| Encoder | Normal | Con un botón de página mantenido |
+| --- | --- | --- |
+| **SELECT** | Tonalidad: OFF, C … B | |
+| **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD | con EDIT: forma de onda / ratio FM |
+| **PRESET** | Sonido (8) | |
+| **K1** | TEMPO (40 a 240 BPM) | FX: CHORUS · ENV: ATTACK · LFO: VIBRATO · EDIT: CUTOFF |
+| **K2** | RATE: velocidad del rasgueo, división del arpegio (1/4 a 1/32, con tresillos) o patrón (1 a 8) | FX: DELAY · ENV: DECAY · LFO: WOBBLE · EDIT: RESO |
+| **K3** | TONE (brillo global) | FX: REVERB · ENV: SUSTAIN · LFO: LFO RATE · EDIT: ENV AMT |
+| **K4** | SPACE (cantidad global de efectos) | FX: BASS (nivel) · ENV: RELEASE · LFO: LEVEL · EDIT: COLOUR |
+| **MASTER** | Volumen | |
+
+Al girar rápido, los encoders avanzan de 4 en 4.
+
+### Sonidos
+
+| # | Nombre | Motor |
+| --- | --- | --- |
+| 1 | DREAM PAD | Analógico virtual: 2 sierras desafinadas, filtro de 12 dB, ataque lento, mucho chorus y reverb |
+| 2 | E.PIANO | FM de 2 operadores con el "golpe" de la púa, índice que decae con la velocidad |
+| 3 | REED KEYS | Piano de lengüetas: seno saturado con "ladrido" y trémolo |
+| 4 | POLY SYNTH | Sierra y cuadrada con envolvente de filtro |
+| 5 | GLASS | Campana FM (ratio 1:3.5) |
+| 6 | ORGAN | Drawbars aditivos y trémolo |
+| 7 | STRINGS | Ensemble de sierras lento y abierto |
+| 8 | PLUCK | Cuadradas con filtro corto y delay |
+
+Además de los sonidos: **bajo** independiente (de E1 a D#2, seno y sierra filtrados), **chorus** estéreo,
+**delay** ping-pong de corchea con puntillo sincronizado al tempo y **reverb** (combs y allpass, tipo Freeverb).
+Hasta 10 voces de polifonía más el bajo.
+
+### Pantalla
+
+Arriba: el nombre del sonido. En el centro, grande: el **nombre del acorde** (Am7, Cmaj9, Bm7b5…) con sus notas y
+el bajo. Debajo, un **teclado de 3 octavas** con el voicing iluminado. Luego el modo, el rate, la tonalidad, el
+voicing, la octava, el tempo, el hold, el bajo y la **barra del loop**. Abajo, lo que hacen K1 a K4 en la página
+actual.
+
+## Archivos
+
+| Archivo | Qué es |
+| --- | --- |
+| `app/flora_engine.c/.h` | El motor: teoría de acordes, voice leading, modos de interpretación, looper, sintetizador, bajo y efectos. C99 puro, solo `float` y sin llamadas a la plataforma |
+| `app/app.c/.h` | La capa del FM-1: teclas, botones, encoders, pantalla, LEDs, MIDI y guardado (API `plat.h` de fm1-base) |
+| `app/fm1.toml` | Configuración de compilación de fm1-base |
+| `app/words.tsv` | Palabras para el lector de pantalla |
+| `app/tests/basic.txt` | Script para el simulador de fm1-base |
+| `app/host_test/` | Pruebas propias que se ejecutan en un ordenador sin fm1-base (ver abajo) |
+| `base/` | fm1-base, como submódulo fijado a un commit |
+| `build.sh`, `tests/run_tests.sh` | Compilar y probar |
+| `.github/workflows/build.yml` | Compilación del `.fwsc` en GitHub Actions |
+| `app/docs/flora_demo.wav` | Demo renderizada: la progresión Fmaj7 – Em7 – Dm9 – Cmaj9 en los 8 sonidos y modos, y después el looper |
+
+## Compilar e instalar
+
+### La forma fácil: GitHub Actions
+
+Cada push a `main` ejecuta el workflow **Build firmware** (`.github/workflows/build.yml`). Usa el toolchain de JieLi
+fijado por fm1-base, compila el paquete, pasa las pruebas y deja el resultado en **Actions → Build firmware →
+Artifacts → `flora-firmware`**: `flora.fwsc` (lo que se instala), `flora.bin`, `firmware.json` y las capturas y el
+audio del simulador. También se puede lanzar a mano con *Run workflow*.
+
+### En tu ordenador (Linux x86-64; en macOS, fm1-base usa Docker o podman)
+
+```bash
+git clone --recursive https://github.com/xnaxixox-stack/FLORA
+```
+
+```bash
+cd FLORA/base && tools/setup_toolchain.sh --only jieli,ac79-sdk,node && uv sync --frozen && cd ..
+```
+
+```bash
+./build.sh
+```
+
+Esto genera `app/build/flora.fwsc`. Para probarlo antes en el simulador de fm1-base:
+
+```bash
+./build.sh --host && app/build/host/flora_host app/tests/basic.txt app/build/host
+```
+
+Para instalarlo en el FM-1, conectado por USB:
+
+```bash
+python3 base/tools/fm1_install.py app/build/flora.fwsc
+```
+
+También puedes usar M-Flasher o el instalador web de fm1-base.
+
+### Antes de instalar (importante)
+
+* Haz una **copia de seguridad** y ten a mano el firmware oficial `FM-1.fwsc` y el actualizador M-UPGRADE de
+  M-VAVE para volver atrás.
+* La comunidad recomienda volver al firmware oficial antes de pasar de un firmware alternativo a otro, o usar
+  [TransitFM1](https://quixotic7.github.io/TransitFM1/).
+* Los FM-1 más nuevos tienen el chip de flash **UC25HQ80 (`0xB36014`)**, que a algunos firmwares les da problemas.
+  fm1-base contempla los dos chips, pero comprueba cuál tiene el tuyo.
+* **FLORA no se ha probado en hardware real.** El motor y la lógica del panel están probados en un ordenador (abajo).
+  La compilación para el chip, el consumo de CPU real y la pantalla deben comprobarse en el aparato.
+
+## Pruebas en el ordenador
+
+`app/host_test/` contiene pruebas que no dependen de fm1-base. Solo necesitan un compilador de C:
+
+```bash
+SKIP_SIM=1 sh tests/run_tests.sh
+```
+
+Sin `SKIP_SIM=1`, el script además compila FLORA en el simulador de fm1-base y ejecuta `app/tests/basic.txt`.
+
+* `test_engine`: intervalos y nombres de 26 acordes (incluido el modo tonalidad), voice leading en una progresión de
+  8 acordes (como mucho 5 semitonos de movimiento total), looper, hold, el retardo al soltar los botones, que no
+  haya NaN ni saturación, y escribe `flora_demo.wav`.
+* `test_app`: compila `app.c` contra una plataforma simulada y comprueba las teclas (Am a Am7), el modo tonalidad,
+  ARP, HOLD, la octava, las páginas de edición, el looper desde el panel, SAVE y la recuperación tras reiniciar.
+
+## Licencia
+
+MPL-2.0, igual que fm1-base.

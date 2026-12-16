@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# FLORA's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://github.com/xnaxixox-stack/FLORA
+FLORA	flora
+DIM	diminished
+MIN	minor
+MAJ	major
+SUS	suspended
+m7	minor seventh
+M7	major seventh
+BPM	tempo
+OCT	octave

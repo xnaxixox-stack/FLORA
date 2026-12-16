@@ -1,0 +1,1232 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* FLORA's engine: see flora_engine.h. Built as its own unit at -O2 (fm1.toml o2). */
+#include "flora_engine.h"
+#include <string.h>
+
+#ifndef FL_POOL                            /* big buffers: the FM-1's RAM pool (fm1-base: section .pool) */
+#if defined(FLORA_TEST)
+#define FL_POOL
+#else
+#define FL_POOL __attribute__((section(".pool")))
+#endif
+#endif
+
+#define SRF 44100.0f
+#define SUB 32u                            /* frames between control updates (0.7 ms) */
+
+/* ------------------------------------------------------------------ math --- */
+typedef union { float f; uint32_t u; int32_t i; } fbits_t;
+
+static inline float fl_floorf(float x)
+{
+    int32_t i = (int32_t)x;
+    return (float)(x < (float)i ? i - 1 : i);
+}
+static inline float fl_absf(float x) { return x < 0.0f ? -x : x; }
+static inline float fl_clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
+static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static float fl_exp2(float x)               /* 2^x, about 1e-5 relative */
+{
+    fbits_t b;
+    float fi, f;
+    if (x < -126.0f)
+        return 0.0f;
+    if (x > 126.0f)
+        x = 126.0f;
+    fi = fl_floorf(x);
+    f = x - fi;
+    b.f = 1.0f + f * (0.6931472f + f * (0.2402265f + f * (0.0555041f + f * (0.0096181f + f * 0.0013334f))));
+    b.i += (int32_t)fi << 23;
+    return b.f;
+}
+
+static inline float fl_sin2pi(float ph)    /* sin(2 pi ph), any ph; about 0.1 % */
+{
+    float t = ph - fl_floorf(ph);          /* 0..1 */
+    float y;
+    t = 2.0f * t - 1.0f;                   /* -1..1: sin(2 pi ph) = -sin(pi t) */
+    y = 4.0f * t * (1.0f - fl_absf(t));
+    y = 0.225f * (y * fl_absf(y) - y) + y;
+    return -y;
+}
+
+static float fl_tan(float x)               /* Pade, 0 .. ~1.5 */
+{
+    float x2 = x * x;
+    return x * (135135.0f - 17325.0f * x2 + 378.0f * x2 * x2) /
+           (135135.0f - 62370.0f * x2 + 3150.0f * x2 * x2 - 28.0f * x2 * x2 * x2);
+}
+
+static inline float fl_sat(float x)        /* soft clip, ~tanh */
+{
+    if (x > 3.0f)
+        return 1.0f;
+    if (x < -3.0f)
+        return -1.0f;
+    return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+
+static inline float polyblep(float t, float dt)
+{
+    if (t < dt) {
+        t /= dt;
+        return t + t - t * t - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        t = (t - 1.0f) / dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+
+static uint32_t rng = 0x1234567u;
+static inline uint32_t fl_rand(void)
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
+
+static float note_hz(float note) { return 440.0f * fl_exp2((note - 69.0f) * (1.0f / 12.0f)); }
+static float time_of(uint8_t p, float lo, float octaves)   /* 0..127 to seconds, lo * 2^(p/127 * octaves) */
+{
+    return lo * fl_exp2((float)p * (1.0f / 127.0f) * octaves);
+}
+static float coef_of(float seconds)        /* one-pole coefficient reaching ~1/e^... in `seconds` (to -60 dB / 7) */
+{
+    float n = seconds * SRF;
+    if (n < 1.0f)
+        n = 1.0f;
+    return fl_exp2(-6.9f / n);             /* -60 dB over `seconds` */
+}
+
+/* --------------------------------------------------------------- presets --- */
+const char *const FL_PRESET_NAME[FL_NPRESETS] = {"DREAM PAD", "E.PIANO", "REED KEYS", "POLY SYNTH",
+                                                 "GLASS", "ORGAN", "STRINGS", "PLUCK"};
+const char *const FL_PERF_NAME[FL_NPERF] = {"CHORD", "STRUM", "ARP UP", "ARP DOWN", "ARP U/D", "ARP RND",
+                                            "PATTERN"};
+const char *const FL_VOICING_NAME[FL_NVOICING] = {"CLOSE", "OPEN", "DROP 2", "SPREAD"};
+
+/*  engine wave detune cutoff reso envamt  A   D   S   R  vib lfoF rate cho dly rev level */
+const fl_sound_t FL_FACTORY[FL_NPRESETS] = {
+    {FL_ENG_VA, 0, 40, 62, 20, 30, 70, 90, 110, 88, 10, 18, 30, 90, 30, 90, 92, {0}},   /* DREAM PAD */
+    {FL_ENG_FM, 0, 70, 0, 0, 60, 0, 96, 40, 60, 0, 30, 50, 50, 10, 45, 100, {0}},       /* E.PIANO */
+    {FL_ENG_REED, 0, 70, 0, 0, 0, 0, 92, 60, 50, 0, 40, 64, 40, 0, 40, 100, {0}},       /* REED KEYS */
+    {FL_ENG_VA, 2, 22, 52, 40, 70, 4, 70, 70, 50, 8, 0, 40, 40, 30, 40, 88, {0}},       /* POLY SYNTH */
+    {FL_ENG_FM, 2, 50, 0, 0, 50, 0, 100, 20, 80, 0, 0, 40, 60, 40, 80, 84, {0}},        /* GLASS */
+    {FL_ENG_ORGAN, 0, 0, 0, 0, 0, 2, 40, 127, 20, 6, 30, 70, 80, 0, 40, 80, {0}},       /* ORGAN */
+    {FL_ENG_VA, 0, 55, 70, 10, 10, 84, 80, 120, 90, 12, 8, 36, 100, 0, 80, 84, {0}},    /* STRINGS */
+    {FL_ENG_VA, 1, 18, 36, 64, 96, 0, 50, 0, 50, 0, 0, 40, 30, 60, 50, 96, {0}},        /* PLUCK */
+};
+
+fl_params_t fl_params;
+
+void fl_defaults(fl_params_t *p)
+{
+    memset(p, 0, sizeof *p);
+    p->preset = 0;
+    p->perf = FL_PERF_CHORD;
+    p->rate = 40;
+    p->voicing = FL_VOICING_CLOSE;
+    p->octave = 0;
+    p->key = -1;
+    p->bpm = 96;
+    p->hold = 0;
+    p->bass = 1;
+    p->bass_level = 90;
+    p->tone = 0;
+    p->space = 64;
+    p->midi_out = 1;
+    memcpy(p->sound, FL_FACTORY, sizeof FL_FACTORY);
+}
+
+int fl_params_valid(const fl_params_t *p)
+{
+    int i;
+    if (p->preset >= FL_NPRESETS || p->perf >= FL_NPERF || p->voicing >= FL_NVOICING || p->octave < -2 ||
+        p->octave > 2 || p->key < -1 || p->key > 11 || p->bpm < 40 || p->bpm > 240 || p->bass > 2 || p->hold > 1 ||
+        p->rate > 127 || p->space > 127 || p->bass_level > 127 || p->midi_out > 1)
+        return 0;
+    for (i = 0; i < FL_NPRESETS; i++)
+        if (p->sound[i].engine > FL_ENG_ORGAN || p->sound[i].wave > 7)
+            return 0;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- chords --- */
+enum { Q_MAJ, Q_MIN, Q_DIM, Q_SUS, Q_AUG };
+typedef struct {
+    int q;
+    int six, seventh, ninth;               /* 0 or the interval: 9; 10 / 11; 13 / 14 */
+} spec_t;
+
+static const int8_t DIATONIC_Q[12] = {Q_MAJ, -1, Q_MIN, -1, Q_MIN, Q_MAJ, -1, Q_MAJ, -1, Q_MIN, -1, Q_DIM};
+static const int8_t DIATONIC_7[12] = {11, 0, 10, 0, 10, 11, 0, 10, 0, 10, 0, 10};
+static const int8_t DIATONIC_9[12] = {14, 0, 14, 0, 13, 14, 0, 14, 0, 14, 0, 13};
+
+static spec_t chord_spec(uint32_t mods, int root_pc, int key)
+{
+    spec_t s;
+    int deg = key >= 0 ? (root_pc - key + 24) % 12 : -1;
+    int diatonic = 0;
+    memset(&s, 0, sizeof s);
+    if ((mods & FL_M_MAJ) && (mods & FL_M_MIN))
+        s.q = Q_AUG;
+    else if (mods & FL_M_DIM)
+        s.q = Q_DIM;
+    else if (mods & FL_M_SUS)
+        s.q = Q_SUS;
+    else if (mods & FL_M_MIN)
+        s.q = Q_MIN;
+    else if (mods & FL_M_MAJ)
+        s.q = Q_MAJ;
+    else if (deg >= 0 && DIATONIC_Q[deg] >= 0) {   /* KEY: the key's own chord on this root */
+        s.q = DIATONIC_Q[deg];
+        diatonic = 1;
+    } else
+        s.q = Q_MAJ;
+    if (mods & FL_M_6)
+        s.six = 9;
+    if (diatonic && (mods & (FL_M_m7 | FL_M_M7)))
+        s.seventh = DIATONIC_7[deg];
+    else if (mods & FL_M_M7)
+        s.seventh = 11;
+    else if (mods & FL_M_m7)
+        s.seventh = 10;
+    if (mods & FL_M_9)
+        s.ninth = diatonic ? DIATONIC_9[deg] : 14;
+    return s;
+}
+
+int fl_chord_intervals(uint32_t mods, int root_pc, int key, int8_t *iv)
+{
+    static const int8_t TRIAD[5][3] = {{0, 4, 7}, {0, 3, 7}, {0, 3, 6}, {0, 5, 7}, {0, 4, 8}};
+    spec_t s = chord_spec(mods, root_pc, key);
+    int n = 0, i, j;
+    for (i = 0; i < 3; i++)
+        iv[n++] = TRIAD[s.q][i];
+    if (s.six)
+        iv[n++] = (int8_t)s.six;
+    if (s.seventh)
+        iv[n++] = (int8_t)s.seventh;
+    if (s.ninth)
+        iv[n++] = (int8_t)s.ninth;
+    for (i = 1; i < n; i++)                /* sort (tiny) */
+        for (j = i; j > 0 && iv[j - 1] > iv[j]; j--) {
+            int8_t t = iv[j];
+            iv[j] = iv[j - 1];
+            iv[j - 1] = t;
+        }
+    return n;
+}
+
+static void cat(char *d, const char *s, int max)
+{
+    int n = (int)strlen(d);
+    while (*s && n < max - 1)
+        d[n++] = *s++;
+    d[n] = 0;
+}
+
+static const char *const PC_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+
+void fl_chord_name(uint32_t mods, int root_pc, int key, char *out)
+{
+    spec_t s = chord_spec(mods, root_pc, key);
+    char ext[12] = "";
+    out[0] = 0;
+    cat(out, PC_NAME[((root_pc % 12) + 12) % 12], 16);
+    if (s.q == Q_DIM && !s.seventh) {
+        cat(out, s.six ? "dim7" : "dim", 16);
+        if (s.ninth)
+            cat(out, "(9)", 16);
+        return;
+    }
+    if (s.q == Q_DIM && s.seventh == 10) {
+        cat(out, "m7b5", 16);
+        return;
+    }
+    if (s.seventh) {
+        if (s.ninth == 14)
+            cat(ext, s.seventh == 11 ? "maj9" : "9", 12);
+        else
+            cat(ext, s.seventh == 11 ? "maj7" : "7", 12);
+        if (s.ninth == 13)
+            cat(ext, "b9", 12);
+    } else if (s.six) {
+        cat(ext, s.ninth ? "6/9" : "6", 12);
+    } else if (s.ninth) {
+        cat(ext, s.ninth == 13 ? "addb9" : "add9", 12);
+    }
+    switch (s.q) {
+    case Q_MIN: cat(out, "m", 16); cat(out, ext, 16); break;
+    case Q_DIM: cat(out, "dim", 16); cat(out, ext, 16); break;
+    case Q_SUS: cat(out, ext, 16); cat(out, "sus4", 16); break;
+    case Q_AUG: cat(out, "aug", 16); cat(out, ext, 16); break;
+    default: cat(out, ext, 16); break;
+    }
+}
+
+static void sort_u8(uint8_t *a, int n)
+{
+    int i, j;
+    for (i = 1; i < n; i++)
+        for (j = i; j > 0 && a[j - 1] > a[j]; j--) {
+            uint8_t t = a[j];
+            a[j] = a[j - 1];
+            a[j - 1] = t;
+        }
+}
+
+int fl_voice_chord(const int8_t *iv, int n, int root_pc, int center, int voicing, const uint8_t *prev, int nprev,
+                   uint8_t *out)
+{
+    int pcs[FL_MAX_CHORD], np = 0, i, j, r, best_score = 1 << 30, nbest = 0;
+    uint8_t best[FL_MAX_CHORD];
+    int prev_mean = 0;
+    /* the close chord's intervals inside an octave, without repeats */
+    for (i = 0; i < n; i++) {
+        int pc = iv[i] % 12, dup = 0;
+        for (j = 0; j < np; j++)
+            dup |= pcs[j] == pc;
+        if (!dup)
+            pcs[np++] = pc;
+    }
+    for (i = 1; i < np; i++)
+        for (j = i; j > 0 && pcs[j - 1] > pcs[j]; j--) {
+            int t = pcs[j];
+            pcs[j] = pcs[j - 1];
+            pcs[j - 1] = t;
+        }
+    for (i = 0; i < nprev; i++)
+        prev_mean += prev[i];
+    if (nprev)
+        prev_mean /= nprev;
+    /* every inversion at every octave near the centre: the one nearest the last chord (or the centre) */
+    for (r = 0; r < (voicing == FL_VOICING_SPREAD ? 1 : np); r++) {
+        int rel[FL_MAX_CHORD], base;
+        for (i = 0; i < np; i++)
+            rel[i] = pcs[(i + r) % np] + (i + r >= np ? 12 : 0) - pcs[r];
+        /* the lowest note's pitch: root_pc + pcs[r] + 12k, within [center - 14, center + 5] */
+        for (base = center - 14; base <= center + 5; base++) {
+            int score = 0, mean = 0;
+            uint8_t cand[FL_MAX_CHORD];
+            if (((base - root_pc - pcs[r]) % 12 + 12) % 12)
+                continue;
+            for (i = 0; i < np; i++) {
+                cand[i] = (uint8_t)clampi(base + rel[i], 24, 108);
+                mean += cand[i];
+            }
+            mean /= np;
+            if (nprev) {
+                for (i = 0; i < np; i++) {
+                    int d = 99;
+                    for (j = 0; j < nprev; j++) {
+                        int e = cand[i] - prev[j];
+                        e = e < 0 ? -e : e;
+                        if (e < d)
+                            d = e;
+                    }
+                    score += d * 4;
+                }
+                score += 2 * (mean > prev_mean ? mean - prev_mean : prev_mean - mean);
+                score += mean > center ? mean - center : center - mean;   /* a gentle pull home: no slow drift */
+            } else {
+                score = 4 * (mean > center ? mean - center : center - mean);
+            }
+            if (score < best_score) {
+                best_score = score;
+                memcpy(best, cand, (size_t)np);
+                nbest = np;
+            }
+        }
+    }
+    if (!nbest)
+        return 0;
+    /* the voicing's shape */
+    switch (voicing) {
+    case FL_VOICING_OPEN:                  /* every second note up an octave */
+        for (i = 1; i < nbest; i += 2)
+            best[i] = (uint8_t)clampi(best[i] + 12, 24, 108);
+        break;
+    case FL_VOICING_DROP2:
+        if (nbest >= 3)
+            best[nbest - 2] = (uint8_t)clampi(best[nbest - 2] - 12, 24, 108);
+        break;
+    case FL_VOICING_SPREAD:                /* root an octave down, the third up an octave */
+        best[0] = (uint8_t)clampi(best[0] - 12, 24, 108);
+        if (nbest >= 3)
+            best[1] = (uint8_t)clampi(best[1] + 12, 24, 108);
+        break;
+    default:
+        break;
+    }
+    sort_u8(best, nbest);
+    memcpy(out, best, (size_t)nbest);
+    return nbest;
+}
+
+/* ---------------------------------------------------------------- voices --- */
+typedef struct {
+    uint8_t active, gate, note, bass, stage, eng, wave;
+    float vel, hz;
+    float ph1, ph2, ph3;
+    float env, fenv, menv;
+    float ic1, ic2;                        /* the filter's state */
+    float a_rate, d_coef, r_coef, sus, f_coef, m_coef;
+    int32_t gate_left;                     /* samples until the gate closes; < 0: until released */
+    uint32_t age;
+} voice_t;
+
+static voice_t vc[FL_MAX_VOICES + 1];      /* the last one is the bass */
+#define BASSV (&vc[FL_MAX_VOICES])
+static uint32_t age_now;
+void (*fl_midi_hook)(uint8_t st, uint8_t d1, uint8_t d2);
+volatile fl_view_t fl_view;
+
+static void midi_send(uint8_t st, uint8_t d1, uint8_t d2)
+{
+    if (fl_midi_hook && fl_params.midi_out)
+        fl_midi_hook(st, d1, d2);
+}
+
+static void voice_release(voice_t *v)
+{
+    if (!v->active)
+        return;
+    if (v->gate) {
+        v->gate = 0;
+        midi_send(v->bass ? 0x81u : 0x80u, v->note, 0);
+    }
+    v->stage = 3;
+}
+
+static void voice_kill_all(void)
+{
+    int i;
+    for (i = 0; i <= FL_MAX_VOICES; i++) {
+        if (vc[i].gate)
+            midi_send(vc[i].bass ? 0x81u : 0x80u, vc[i].note, 0);
+        vc[i].active = vc[i].gate = 0;
+        vc[i].env = 0.0f;
+    }
+}
+
+static const float FM_RATIO[8] = {1.0f, 2.0f, 3.5f, 0.5f, 7.0f, 1.4142f, 3.0f, 14.0f};
+
+static void voice_env_setup(voice_t *v, const fl_sound_t *s)
+{
+    v->a_rate = 1.0f / (time_of(s->attack, 0.001f, 12.0f) * SRF);   /* 1 ms .. 4 s */
+    v->d_coef = coef_of(time_of(s->decay, 0.02f, 8.0f));           /* 20 ms .. 5 s */
+    v->r_coef = coef_of(time_of(s->release, 0.01f, 9.0f));         /* 10 ms .. 5 s */
+    v->sus = (float)s->sustain * (1.0f / 127.0f);
+    v->f_coef = coef_of(time_of(s->decay, 0.03f, 7.0f));
+    v->m_coef = coef_of(time_of(s->env_amt, 0.08f, 6.0f));         /* FM index / reed bark: 80 ms .. 5 s */
+}
+
+static void voice_start(int note, float vel, int32_t gate_len)
+{
+    const fl_sound_t *s = &fl_params.sound[fl_params.preset];
+    voice_t *v = 0;
+    int i;
+    uint32_t oldest = 0xFFFFFFFFu;
+    for (i = 0; i < FL_MAX_VOICES && !v; i++)
+        if (!vc[i].active)
+            v = &vc[i];
+    for (i = 0; i < FL_MAX_VOICES && !v; i++)          /* else the oldest released */
+        if (vc[i].stage == 3 && vc[i].age < oldest) {
+            oldest = vc[i].age;
+            v = &vc[i];
+        }
+    if (!v) {                                          /* else the oldest */
+        int pick = 0;
+        for (i = 0; i < FL_MAX_VOICES; i++)
+            if (vc[i].age < oldest) {
+                oldest = vc[i].age;
+                pick = i;
+            }
+        v = &vc[pick];
+    }
+    if (v->gate)
+        midi_send(0x80u, v->note, 0);
+    if (!v->active) {
+        v->env = 0.0f;
+        v->ic1 = v->ic2 = 0.0f;
+    }
+    v->active = 1;
+    v->gate = 1;
+    v->bass = 0;
+    v->note = (uint8_t)note;
+    v->stage = 0;
+    v->eng = s->engine;
+    v->wave = s->wave;
+    v->vel = vel;
+    v->hz = note_hz((float)note);
+    v->ph1 = 0.0f;
+    v->ph2 = (float)(fl_rand() & 0xFFFFu) * (1.0f / 65536.0f);
+    v->ph3 = 0.0f;
+    if (v->eng == FL_ENG_FM)
+        v->ph2 = 0.0f;
+    v->fenv = 1.0f;
+    v->menv = 1.0f;
+    v->gate_left = gate_len;
+    v->age = ++age_now;
+    voice_env_setup(v, s);
+    midi_send(0x90u, (uint8_t)note, (uint8_t)clampi((int)(vel * 127.0f), 1, 127));
+}
+
+static void bass_start(int note)
+{
+    voice_t *v = BASSV;
+    if (v->gate)
+        midi_send(0x81u, v->note, 0);
+    if (!v->active) {
+        v->env = 0.0f;
+        v->ic1 = v->ic2 = 0.0f;
+        v->ph1 = v->ph2 = 0.0f;
+    }
+    v->active = v->gate = v->bass = 1;
+    v->note = (uint8_t)note;
+    v->stage = 0;
+    v->hz = note_hz((float)note);
+    v->vel = 1.0f;
+    v->fenv = 1.0f;
+    v->gate_left = -1;
+    v->a_rate = 1.0f / (0.004f * SRF);
+    v->d_coef = coef_of(0.6f);
+    v->r_coef = coef_of(0.18f);
+    v->sus = 0.75f;
+    v->f_coef = coef_of(0.35f);
+    midi_send(0x91u, (uint8_t)note, 100);
+}
+
+/* one voice into L / R, m frames */
+static void voice_render(voice_t *v, int idx, float *L, float *R, uint32_t m, float lfo)
+{
+    const fl_sound_t *s = &fl_params.sound[fl_params.preset];
+    float vib = fl_exp2(lfo * (float)s->vib * (1.0f / 127.0f) * (0.4f / 12.0f));
+    float inc = v->hz * vib * (1.0f / SRF);
+    float gain, pan, g = 0.0f, k = 2.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, det = 1.0f, trem = 1.0f, idx_amt = 0.0f;
+    float drive = 1.0f;
+    uint32_t i;
+    if (inc > 0.45f)
+        inc = 0.45f;
+    if (v->bass) {
+        float fc = 90.0f + 900.0f * v->fenv;
+        g = fl_tan(3.14159265f * fc * (1.0f / SRF));
+        k = 1.4f;
+        gain = (float)fl_params.bass_level * (1.0f / 127.0f) * 0.45f;
+        pan = 0.0f;
+    } else {
+        gain = (float)s->level * (1.0f / 127.0f) * 0.16f * (0.35f + 0.65f * v->vel);
+        pan = ((float)(idx % 5) - 2.0f) * 0.09f;
+        if (v->eng == FL_ENG_VA) {
+            float oct = (float)s->cutoff * (10.0f / 127.0f) + v->fenv * (float)s->env_amt * (6.0f / 127.0f) +
+                        (float)fl_params.tone * (2.5f / 64.0f) + lfo * (float)s->lfo_filter * (1.5f / 127.0f) +
+                        ((float)v->note - 60.0f) * (0.5f / 12.0f);
+            float fc = 20.0f * fl_exp2(oct);
+            fc = fl_clampf(fc, 20.0f, 17000.0f);
+            g = fl_tan(3.14159265f * fc * (1.0f / SRF));
+            k = 2.0f - 1.85f * (float)s->reso * (1.0f / 127.0f);
+            det = fl_exp2((float)s->detune * (1.0f / 127.0f) * (0.35f / 12.0f));
+        } else if (v->eng == FL_ENG_FM) {
+            idx_amt = (float)s->detune * (1.0f / 127.0f) * 1.6f * (0.4f + 0.6f * v->vel) *
+                      fl_exp2((float)fl_params.tone * (1.0f / 64.0f));
+        } else if (v->eng == FL_ENG_REED) {
+            drive = 1.0f + (float)s->detune * (1.0f / 127.0f) * 5.0f * v->vel *
+                               fl_exp2((float)fl_params.tone * (1.0f / 64.0f));
+        }
+        if (v->eng == FL_ENG_REED || v->eng == FL_ENG_ORGAN)
+            trem = 1.0f - (float)s->lfo_filter * (1.0f / 127.0f) * 0.45f * (0.5f + 0.5f * lfo);
+        gain *= trem;
+    }
+    a1 = 1.0f / (1.0f + g * (g + k));
+    a2 = g * a1;
+    a3 = g * a2;
+    for (i = 0; i < m; i++) {
+        float x, y;
+        /* the amplitude envelope */
+        switch (v->stage) {
+        case 0:
+            v->env += v->a_rate;
+            if (v->env >= 1.0f) {
+                v->env = 1.0f;
+                v->stage = 1;
+            }
+            break;
+        case 1:
+            v->env = v->sus + (v->env - v->sus) * v->d_coef;
+            if (v->env - v->sus < 0.0005f)
+                v->stage = 2;
+            break;
+        case 2:
+            v->env = v->sus;
+            break;
+        default:
+            v->env *= v->r_coef;
+            break;
+        }
+        v->fenv *= v->f_coef;
+        v->menv *= v->m_coef;
+        if (v->bass) {
+            float saw;
+            v->ph1 += inc;
+            if (v->ph1 >= 1.0f)
+                v->ph1 -= 1.0f;
+            saw = 2.0f * v->ph1 - 1.0f - polyblep(v->ph1, inc);
+            x = 0.7f * fl_sin2pi(v->ph1) + 0.45f * saw;
+            {
+                float v3 = x - v->ic2, v1 = a1 * v->ic1 + a2 * v3, v2 = v->ic2 + a2 * v->ic1 + a3 * v3;
+                v->ic1 = 2.0f * v1 - v->ic1;
+                v->ic2 = 2.0f * v2 - v->ic2;
+                y = v2;
+            }
+        } else if (v->eng == FL_ENG_VA) {
+            float inc2 = inc * det, o1, o2;
+            v->ph1 += inc;
+            if (v->ph1 >= 1.0f)
+                v->ph1 -= 1.0f;
+            v->ph2 += inc2;
+            if (v->ph2 >= 1.0f)
+                v->ph2 -= 1.0f;
+            if (v->wave == 1) {            /* two squares */
+                float h1 = v->ph1 + 0.5f, h2 = v->ph2 + 0.5f;
+                if (h1 >= 1.0f)
+                    h1 -= 1.0f;
+                if (h2 >= 1.0f)
+                    h2 -= 1.0f;
+                o1 = (v->ph1 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph1, inc) - polyblep(h1, inc);
+                o2 = (v->ph2 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2);
+            } else {
+                o1 = 2.0f * v->ph1 - 1.0f - polyblep(v->ph1, inc);
+                o2 = 2.0f * v->ph2 - 1.0f - polyblep(v->ph2, inc2);
+                if (v->wave == 2) {        /* saw + square */
+                    float h2 = v->ph2 + 0.5f;
+                    if (h2 >= 1.0f)
+                        h2 -= 1.0f;
+                    o2 = (v->ph2 < 0.5f ? 1.0f : -1.0f) + polyblep(v->ph2, inc2) - polyblep(h2, inc2);
+                }
+            }
+            x = 0.5f * (o1 + o2);
+            {
+                float v3 = x - v->ic2, v1 = a1 * v->ic1 + a2 * v3, v2 = v->ic2 + a2 * v->ic1 + a3 * v3;
+                v->ic1 = 2.0f * v1 - v->ic1;
+                v->ic2 = 2.0f * v2 - v->ic2;
+                y = v2;
+            }
+        } else if (v->eng == FL_ENG_FM) {
+            float im = idx_amt * (0.25f + 0.75f * v->menv);
+            v->ph1 += inc;
+            if (v->ph1 >= 1.0f)
+                v->ph1 -= 1.0f;
+            v->ph2 += inc * FM_RATIO[v->wave & 7u];
+            if (v->ph2 >= 1.0f)
+                v->ph2 -= fl_floorf(v->ph2);
+            y = fl_sin2pi(v->ph1 + im * fl_sin2pi(v->ph2));
+            if (v->wave == 0) {            /* the tine's knock: a high partial that dies fast */
+                v->ph3 += inc * 14.0f;
+                if (v->ph3 >= 1.0f)
+                    v->ph3 -= fl_floorf(v->ph3);
+                y += 0.12f * v->vel * v->menv * v->menv * fl_sin2pi(v->ph3);
+            }
+        } else if (v->eng == FL_ENG_REED) {
+            v->ph1 += inc;
+            if (v->ph1 >= 1.0f)
+                v->ph1 -= 1.0f;
+            x = fl_sin2pi(v->ph1);
+            y = fl_sat(x * drive * (0.6f + 0.4f * v->menv)) * 0.8f + 0.12f * v->menv * fl_sin2pi(2.0f * v->ph1);
+        } else {                           /* ORGAN: drawbars 8', 4', 2 2/3', 2' (+ 1' on set 1) */
+            v->ph1 += inc;
+            if (v->ph1 >= 1.0f)
+                v->ph1 -= 1.0f;
+            y = 0.55f * fl_sin2pi(v->ph1) + 0.35f * fl_sin2pi(2.0f * v->ph1) + 0.25f * fl_sin2pi(3.0f * v->ph1) +
+                0.2f * fl_sin2pi(4.0f * v->ph1);
+            if (v->wave & 1u)
+                y += 0.15f * fl_sin2pi(8.0f * v->ph1);
+        }
+        y *= v->env * gain;
+        L[i] += y * (0.5f - pan) * 2.0f * 0.7071f;
+        R[i] += y * (0.5f + pan) * 2.0f * 0.7071f;
+    }
+    if (v->stage == 3 && v->env < 0.0003f)
+        v->active = 0;
+    if (v->stage == 2 && v->sus < 0.001f)
+        v->active = v->gate ? (v->env > 0.0003f) : 0;
+    if (!v->active && v->gate) {           /* a sound that died by itself (sustain 0) still owes its note off */
+        v->gate = 0;
+        midi_send(v->bass ? 0x81u : 0x80u, v->note, 0);
+    }
+    if (v->gate_left > 0) {
+        v->gate_left -= (int32_t)m;
+        if (v->gate_left <= 0)
+            voice_release(v);
+    }
+}
+
+/* ------------------------------------------------------------ the player --- */
+typedef struct {
+    int root;                              /* MIDI note, -1 none */
+    uint32_t mods;
+} src_t;
+
+static src_t live = {-1, 0}, latched = {-1, 0}, loopsrc = {-1, 0};
+static int live_roots[8], nlive;
+static uint32_t pend_mods;                 /* chord buttons let go: applied a moment later (or never, if the root goes first) */
+static int32_t pend_left;
+
+static int cur_root = -1;
+static uint32_t cur_mods;
+static uint8_t chord[FL_MAX_CHORD], last_voiced[FL_MAX_CHORD];
+static int nchord, nlast;
+
+static int strum_i;
+static int32_t strum_wait;
+static float step_left, bass_left;
+static int step_n, arp_i, arp_dir, bass_flip;
+static uint8_t arp_seq[FL_MAX_CHORD * 2];
+static int narp;
+static uint32_t chord_serial;
+
+static const uint16_t PATTERNS[8] = {
+    0x1111, /* x...x...x...x... quarters */
+    0x5555, /* x.x.x.x.x.x.x.x. eighths */
+    0x4925, /* x..x..x.x..x..x. (3+3+2) */
+    0xB5AD, /* x.xx.x.xx.xx.x.x (pattern bits: LSB first) */
+    0x5451, /* x...x.x...x.x.x. */
+    0xADAB, /* xx.x.xx.x.xx.x.x */
+    0x2449, /* x..x..x...x..x.. */
+    0xFFFF, /* sixteenths */
+};
+
+static float beat_samples(void) { return SRF * 60.0f / (float)fl_params.bpm; }
+
+static float arp_step_samples(void)
+{
+    static const float DIV[6] = {1.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};   /* of a beat */
+    int d = fl_params.rate * 6 / 128;
+    return beat_samples() * DIV[d];
+}
+
+static void release_chord_voices(void)
+{
+    int i;
+    for (i = 0; i < FL_MAX_VOICES; i++)
+        if (vc[i].active && vc[i].stage != 3)
+            voice_release(&vc[i]);
+}
+
+static void view_chord(void)
+{
+    int i;
+    char name[16];
+    if (cur_root < 0)
+        name[0] = 0;
+    else
+        fl_chord_name(cur_mods, cur_root % 12, fl_params.key, name);
+    for (i = 0; i < 16; i++)
+        fl_view.name[i] = name[i];
+    for (i = 0; i < nchord && i < FL_MAX_CHORD; i++)
+        fl_view.notes[i] = chord[i];
+    fl_view.nnotes = (uint8_t)(cur_root < 0 ? 0 : nchord);
+    fl_view.bass_note = BASSV->gate ? BASSV->note : 0;
+    fl_view.serial = ++chord_serial;
+}
+
+static int bass_note_of(int root)          /* E1 .. D#2 */
+{
+    return 28 + ((root % 12) - 4 + 12) % 12;
+}
+
+static void chord_change(int root, uint32_t mods)
+{
+    int8_t iv[FL_MAX_CHORD];
+    int n, i, perf = fl_params.perf;
+    cur_root = root;
+    cur_mods = mods;
+    release_chord_voices();
+    if (root < 0) {
+        voice_release(BASSV);
+        nchord = 0;
+        view_chord();
+        return;
+    }
+    n = fl_chord_intervals(mods, root % 12, fl_params.key, iv);
+    nchord = fl_voice_chord(iv, n, root % 12, 62 + 12 * fl_params.octave, fl_params.voicing, last_voiced, nlast, chord);
+    memcpy(last_voiced, chord, (size_t)nchord);
+    nlast = nchord;
+    if (fl_params.bass) {
+        bass_start(bass_note_of(root));
+        bass_left = beat_samples() * 0.5f;
+        bass_flip = 0;
+    } else {
+        voice_release(BASSV);
+    }
+    switch (perf) {
+    case FL_PERF_CHORD:
+        for (i = 0; i < nchord; i++)
+            voice_start(chord[i], 0.8f, -1);
+        break;
+    case FL_PERF_STRUM:
+        strum_i = 0;
+        strum_wait = 0;
+        break;
+    case FL_PERF_PATTERN:
+        step_n = 0;
+        step_left = 0.0f;
+        break;
+    default:                               /* the arps: the chord over two octaves */
+        narp = 0;
+        for (i = 0; i < nchord; i++)
+            arp_seq[narp++] = chord[i];
+        for (i = 0; i < nchord; i++)
+            arp_seq[narp++] = (uint8_t)clampi(chord[i] + 12, 0, 120);
+        arp_i = perf == FL_PERF_DOWN ? narp - 1 : 0;
+        arp_dir = perf == FL_PERF_DOWN ? -1 : 1;
+        step_left = 0.0f;
+        step_n = 0;
+        break;
+    }
+    view_chord();
+}
+
+static void fire_step(void)
+{
+    int perf = fl_params.perf, i;
+    float st = perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
+    if (perf == FL_PERF_PATTERN) {
+        uint16_t pat = PATTERNS[fl_params.rate * 8 / 128];
+        if (pat >> step_n & 1u) {
+            release_chord_voices();
+            for (i = 0; i < nchord; i++)
+                voice_start(chord[i], (step_n & 3) ? 0.62f : 0.85f, (int32_t)(st * 0.8f));
+        }
+        step_n = (step_n + 1) & 15;
+    } else if (narp) {
+        voice_start(arp_seq[arp_i], (step_n & 3) ? 0.68f : 0.88f, (int32_t)(st * 0.6f));
+        step_n = (step_n + 1) & 15;
+        if (perf == FL_PERF_RANDOM) {
+            arp_i = (int)(fl_rand() % (uint32_t)narp);
+        } else if (perf == FL_PERF_UPDOWN) {
+            if (narp > 1) {
+                if (arp_i + arp_dir < 0 || arp_i + arp_dir >= narp)
+                    arp_dir = -arp_dir;
+                arp_i += arp_dir;
+            }
+        } else {
+            arp_i = (arp_i + arp_dir + narp) % narp;
+        }
+    }
+    fl_view.step = (uint8_t)step_n;
+}
+
+/* --------------------------------------------------------------- looper --- */
+#define LOOP_MAX 256
+typedef struct {
+    uint32_t t;
+    uint8_t root;                          /* 0xFF: none */
+    uint8_t mods;
+} lev_t;
+static lev_t loop_ev[LOOP_MAX];
+static int loop_n, loop_next, loop_started;
+static uint8_t loop_state;                 /* 0 empty, 1 recording, 2 playing, 3 stopped */
+static uint32_t loop_t, loop_len;
+static src_t loop_last = {-2, 0};
+
+static void loop_record_state(void)        /* while recording: the live chord's changes */
+{
+    if (loop_state != 1)
+        return;
+    if (live.root == loop_last.root && (live.root < 0 || live.mods == loop_last.mods))
+        return;
+    if (!loop_started) {
+        if (live.root < 0)
+            return;
+        loop_started = 1;
+        loop_t = 0;
+    }
+    if (loop_n < LOOP_MAX) {
+        loop_ev[loop_n].t = loop_t;
+        loop_ev[loop_n].root = (uint8_t)(live.root < 0 ? 0xFF : live.root);
+        loop_ev[loop_n].mods = (uint8_t)live.mods;
+        loop_n++;
+    }
+    loop_last = live;
+}
+
+static void loop_finish(void)
+{
+    float beat = beat_samples();
+    int beats, i;
+    if (!loop_started) {
+        loop_state = 0;
+        loop_n = 0;
+        return;
+    }
+    beats = (int)((float)loop_t / beat + 0.5f);
+    beats = clampi(beats, 1, 64);
+    loop_len = (uint32_t)((float)beats * beat);
+    for (i = 0; i < loop_n && loop_ev[i].t < loop_len; i++)
+        ;
+    loop_n = i;
+    fl_view.loop_beats = (uint8_t)beats;
+    loop_state = 2;
+    loop_t = 0;
+    loop_next = 0;
+    loopsrc.root = -1;
+}
+
+static void loop_advance(uint32_t m)
+{
+    if (loop_state == 1 && loop_started)
+        loop_t += m;
+    if (loop_state != 2)
+        return;
+    while (loop_next < loop_n && loop_ev[loop_next].t <= loop_t) {
+        loopsrc.root = loop_ev[loop_next].root == 0xFF ? -1 : loop_ev[loop_next].root;
+        loopsrc.mods = loop_ev[loop_next].mods;
+        loop_next++;
+    }
+    loop_t += m;
+    if (loop_t >= loop_len) {
+        loop_t -= loop_len;
+        loop_next = 0;
+        if (loop_n && loop_ev[0].t > 0)    /* a loop that starts in silence: silence */
+            loopsrc.root = -1;
+    }
+    fl_view.loop_pos = (uint16_t)((uint64_t)loop_t * 1024u / (loop_len ? loop_len : 1u));
+}
+
+/* ---------------------------------------------------------------- events --- */
+#define EVQ 64u
+static volatile uint8_t evq[EVQ][3];
+static volatile uint32_t evq_w, evq_r;
+
+void fl_post(uint8_t type, uint8_t a, uint8_t b)
+{
+    uint32_t w = evq_w;
+    if (w - evq_r >= EVQ)
+        return;                            /* full: dropped (64 events in 6 ms: not a hand) */
+    evq[w % EVQ][0] = type;
+    evq[w % EVQ][1] = a;
+    evq[w % EVQ][2] = b;
+    __sync_synchronize();
+    evq_w = w + 1u;
+}
+
+static void live_push(int note)
+{
+    int i, j = 0;
+    for (i = 0; i < nlive; i++)            /* (again: to the top) */
+        if (live_roots[i] != note)
+            live_roots[j++] = live_roots[i];
+    nlive = j;
+    if (nlive == 8) {
+        for (i = 1; i < 8; i++)
+            live_roots[i - 1] = live_roots[i];
+        nlive = 7;
+    }
+    live_roots[nlive++] = note;
+}
+
+static void live_pop(int note)
+{
+    int i, j = 0;
+    for (i = 0; i < nlive; i++)
+        if (live_roots[i] != note)
+            live_roots[j++] = live_roots[i];
+    nlive = j;
+}
+
+static void handle(uint8_t type, uint8_t a, uint8_t b)
+{
+    switch (type) {
+    case FL_EV_ROOT_ON:
+        live_push(a);
+        live.root = a;
+        live.mods = b;
+        pend_left = 0;
+        break;
+    case FL_EV_ROOT_OFF:
+        live_pop(a);
+        live.root = nlive ? live_roots[nlive - 1] : -1;
+        if (live.root < 0)
+            pend_left = 0;                 /* the root went first: the chord keeps its buttons (and hold, too) */
+        break;
+    case FL_EV_MODS:
+        if ((live.mods & ~(uint32_t)b) == 0u) {   /* only pressed: at once */
+            live.mods = b;
+            pend_left = 0;
+        } else {                           /* one let go: in 60 ms, unless the root goes first */
+            pend_mods = b;
+            pend_left = (int32_t)(0.06f * SRF);
+            if (live.root < 0) {
+                live.mods = b;
+                pend_left = 0;
+            }
+        }
+        break;
+    case FL_EV_PANIC:
+        voice_kill_all();
+        live.root = latched.root = loopsrc.root = -1;
+        nlive = 0;
+        if (loop_state == 2)
+            loop_state = 3;
+        cur_root = -1;
+        nchord = 0;
+        view_chord();
+        break;
+    case FL_EV_LOOP_REC:
+        if (loop_state == 1)
+            loop_finish();
+        else {
+            loop_state = 1;
+            loop_n = 0;
+            loop_started = 0;
+            loop_t = 0;
+            loop_last.root = -2;
+            loopsrc.root = -1;
+            fl_view.loop_beats = 0;
+        }
+        break;
+    case FL_EV_LOOP_PLAY:
+        if (loop_state == 1)
+            loop_finish();
+        else if (loop_state == 2) {
+            loop_state = 3;
+            loopsrc.root = -1;
+        } else if (loop_state == 3) {
+            loop_state = 2;
+            loop_t = 0;
+            loop_next = 0;
+        }
+        break;
+    case FL_EV_LOOP_CLEAR:
+        loop_state = 0;
+        loop_n = 0;
+        loopsrc.root = -1;
+        fl_view.loop_beats = 0;
+        break;
+    case FL_EV_HOLD_OFF:
+        latched.root = -1;
+        break;
+    default:
+        break;
+    }
+}
+
+static void resolve(void)
+{
+    src_t want = {-1, 0};
+    if (live.root >= 0)
+        latched = live;
+    if (live.root >= 0)
+        want = live;
+    else if (loop_state == 2 && loopsrc.root >= 0)
+        want = loopsrc;
+    else if (fl_params.hold && latched.root >= 0)
+        want = latched;
+    if (want.root != cur_root || (want.root >= 0 && want.mods != cur_mods))
+        chord_change(want.root, want.mods);
+}
+
+/* ------------------------------------------------------------------- FX --- */
+#define CH_N 2048u
+#define DL_N 32768u
+#define RV_CN 1400u
+#define RV_AN 600u
+static float ch_buf[CH_N] FL_POOL;
+static int16_t dl_buf[2][DL_N] FL_POOL;
+static float rv_c[8][RV_CN] FL_POOL;
+static float rv_a[4][RV_AN] FL_POOL;
+static const uint16_t RV_CLEN[4] = {1116, 1188, 1277, 1356};
+static const uint16_t RV_ALEN[2] = {556, 441};
+static uint32_t ch_w, dl_w;
+static uint16_t rv_ci[8], rv_ai[4];
+static float rv_f[8], ch_ph, dl_lp[2], lfo_ph;
+
+static float ch_read(float d)              /* d samples back, fractional */
+{
+    float pos = (float)ch_w - d;
+    float fi = fl_floorf(pos), fr = pos - fi;
+    uint32_t i0 = (uint32_t)(int32_t)fi & (CH_N - 1u), i1 = (i0 + 1u) & (CH_N - 1u);
+    return ch_buf[i0] + (ch_buf[i1] - ch_buf[i0]) * fr;
+}
+
+static void fx(float *L, float *R, uint32_t m)
+{
+    const fl_sound_t *s = &fl_params.sound[fl_params.preset];
+    float space = (float)fl_params.space * (1.0f / 64.0f);
+    float cs = (float)s->chorus * (1.0f / 127.0f) * space;
+    float ds = (float)s->delay * (1.0f / 127.0f) * space;
+    float rs = (float)s->reverb * (1.0f / 127.0f) * space;
+    uint32_t dlen = (uint32_t)(beat_samples() * 0.75f), i, c;
+    float dl_fb = 0.42f;
+    if (cs > 1.0f)
+        cs = 1.0f;
+    if (dlen >= DL_N)
+        dlen = (uint32_t)(beat_samples() * 0.375f);   /* slow tempos: the dotted sixteenth */
+    if (dlen >= DL_N)
+        dlen = DL_N - 1u;
+    for (i = 0; i < m; i++) {
+        float mono = 0.5f * (L[i] + R[i]), cl, cr, x, dlo[2], rin, ro[2];
+        /* chorus: two taps swinging against each other */
+        ch_buf[ch_w & (CH_N - 1u)] = mono;
+        ch_ph += 0.55f / SRF;
+        if (ch_ph >= 1.0f)
+            ch_ph -= 1.0f;
+        {
+            float sw = fl_sin2pi(ch_ph);
+            cl = ch_read((0.009f + 0.0035f * sw) * SRF);
+            cr = ch_read((0.009f - 0.0035f * sw) * SRF);
+        }
+        ch_w++;
+        L[i] += cl * cs;
+        R[i] += cr * cs;
+        /* delay: ping-pong, dotted eighth */
+        x = 0.5f * (L[i] + R[i]) * ds;
+        for (c = 0; c < 2u; c++) {
+            uint32_t rd = (dl_w - dlen) & (DL_N - 1u);
+            float y = (float)dl_buf[c][rd] * (1.0f / 32767.0f);
+            dl_lp[c] += (y - dl_lp[c]) * 0.45f;
+            dlo[c] = y;
+        }
+        {
+            float wl = x + dl_lp[1] * dl_fb, wr = dl_lp[0] * dl_fb;   /* L feeds R feeds L */
+            dl_buf[0][dl_w & (DL_N - 1u)] = (int16_t)clampi((int)(wl * 32767.0f), -32767, 32767);
+            dl_buf[1][dl_w & (DL_N - 1u)] = (int16_t)clampi((int)(wr * 32767.0f), -32767, 32767);
+        }
+        dl_w++;
+        L[i] += dlo[0];
+        R[i] += dlo[1];
+        /* reverb: four combs and two allpasses a side (Schroeder / Moorer, as Freeverb) */
+        rin = 0.5f * (L[i] + R[i]) * rs * 0.03f;
+        for (c = 0; c < 2u; c++) {
+            uint32_t k;
+            float acc = 0.0f, a;
+            for (k = 0; k < 4u; k++) {
+                uint32_t ci = c * 4u + k, len = RV_CLEN[k] + c * 23u;
+                float y = rv_c[ci][rv_ci[ci]];
+                rv_f[ci] = y * 0.7f + rv_f[ci] * 0.3f;
+                rv_c[ci][rv_ci[ci]] = rin + rv_f[ci] * 0.84f;
+                if (++rv_ci[ci] >= len)
+                    rv_ci[ci] = 0;
+                acc += y;
+            }
+            a = acc;
+            for (k = 0; k < 2u; k++) {
+                uint32_t ai = c * 2u + k, len = RV_ALEN[k] + c * 23u;
+                float b = rv_a[ai][rv_ai[ai]], y = b - a;
+                rv_a[ai][rv_ai[ai]] = a + b * 0.5f;
+                if (++rv_ai[ai] >= len)
+                    rv_ai[ai] = 0;
+                a = y;
+            }
+            ro[c] = a;
+        }
+        L[i] += ro[0] * 3.0f;
+        R[i] += ro[1] * 3.0f;
+    }
+}
+
+/* --------------------------------------------------------------- render --- */
+void fl_init(void)
+{
+    memset(vc, 0, sizeof vc);
+    memset(ch_buf, 0, sizeof ch_buf);
+    memset(dl_buf, 0, sizeof dl_buf);
+    memset(rv_c, 0, sizeof rv_c);
+    memset(rv_a, 0, sizeof rv_a);
+    memset(rv_ci, 0, sizeof rv_ci);
+    memset(rv_ai, 0, sizeof rv_ai);
+    memset(rv_f, 0, sizeof rv_f);
+    live.root = latched.root = loopsrc.root = cur_root = -1;
+    nlive = nchord = nlast = 0;
+    loop_state = 0;
+    loop_n = 0;
+    evq_r = evq_w = 0;
+}
+
+void fl_panic_now(void)
+{
+    int i;
+    for (i = 0; i <= FL_MAX_VOICES; i++)
+        vc[i].active = vc[i].gate = 0;
+}
+
+void fl_render(float *out, uint32_t n)
+{
+    static float L[SUB], R[SUB];
+    uint32_t done = 0;
+    while (evq_r != evq_w) {
+        uint32_t r = evq_r % EVQ;
+        handle(evq[r][0], evq[r][1], evq[r][2]);
+        evq_r++;
+        resolve();                         /* each event in turn: a quick root + chord button both count */
+        loop_record_state();
+    }
+    if (!fl_params.hold && latched.root >= 0 && live.root < 0)
+        latched.root = -1;
+    while (done < n) {
+        uint32_t m = n - done < SUB ? n - done : SUB, i;
+        const fl_sound_t *s = &fl_params.sound[fl_params.preset];
+        float lfo;
+        int nact = 0;
+        if (pend_left > 0) {
+            pend_left -= (int32_t)m;
+            if (pend_left <= 0) {
+                live.mods = pend_mods;
+                pend_left = 0;
+            }
+        }
+        loop_advance(m);
+        resolve();
+        loop_record_state();
+        /* the perform modes' clocks */
+        if (cur_root >= 0) {
+            int perf = fl_params.perf;
+            if (perf == FL_PERF_STRUM) {
+                strum_wait -= (int32_t)m;
+                while (strum_i < nchord && strum_wait <= 0) {
+                    voice_start(chord[strum_i], 0.8f - 0.05f * (float)strum_i, -1);
+                    strum_i++;
+                    strum_wait += (int32_t)((0.005f + (float)fl_params.rate * (0.15f / 127.0f)) * SRF);
+                }
+            } else if (perf != FL_PERF_CHORD) {
+                step_left -= (float)m;
+                while (step_left <= 0.0f) {
+                    fire_step();
+                    step_left += perf == FL_PERF_PATTERN ? beat_samples() * 0.25f : arp_step_samples();
+                }
+            }
+            if (fl_params.bass == 2) {     /* the bass pulses root / octave on the eighths */
+                bass_left -= (float)m;
+                if (bass_left <= 0.0f) {
+                    bass_flip ^= 1;
+                    bass_start(bass_note_of(cur_root) + (bass_flip ? 12 : 0));
+                    bass_left += beat_samples() * 0.5f;
+                }
+            }
+        }
+        lfo_ph += (0.1f + (float)s->lfo_rate * (8.0f / 127.0f)) * (float)m / SRF;
+        if (lfo_ph >= 1.0f)
+            lfo_ph -= 1.0f;
+        lfo = fl_sin2pi(lfo_ph);
+        for (i = 0; i < m; i++)
+            L[i] = R[i] = 0.0f;
+        for (i = 0; i < FL_MAX_VOICES; i++)
+            if (vc[i].active) {
+                voice_render(&vc[i], (int)i, L, R, m, lfo);
+                nact++;
+            }
+        fx(L, R, m);
+        if (BASSV->active)                 /* the bass: dry, after the effects, centred */
+            voice_render(BASSV, 0, L, R, m, 0.0f);
+        for (i = 0; i < m; i++) {
+            out[2u * (done + i)] = fl_sat(L[i] * 2.0f);   /* +6 dB, then the soft clip */
+            out[2u * (done + i) + 1u] = fl_sat(R[i] * 2.0f);
+        }
+        fl_view.active_voices = (uint8_t)nact;
+        done += m;
+    }
+    fl_view.loop_state = loop_state;
+}
