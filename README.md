@@ -42,17 +42,17 @@ comunidad para firmwares del FM-1 (pantalla, teclas, LEDs, audio, MIDI, guardado
 | **PLAY** | Para o reanuda el loop |
 | **SEL** | Bajo: OFF / ROOT / PULSE (fundamental y octava en corcheas) |
 | **GLO** | MIDI OUT activado o desactivado (las notas generadas salen por USB: acordes por el canal 1, bajo por el canal 2) |
-| **HOME** | Apaga todas las notas (pánico) |
+| **HOME** | En una página: vuelve a PLAY. En PLAY: apaga todas las notas (pánico) |
 | **SAVE** | Guarda todo, incluidos los 8 sonidos editados (se ilumina si hay cambios) |
 | **OCT− / OCT+** | Registro de los acordes (±2 octavas) |
-| **FX / ENV / LFO / EDIT** (mantenidos) | Cambian lo que hacen K1 a K4 (ver abajo) |
+| **FX / ENV / LFO / EDIT** | Un toque entra en esa página (su LED queda encendido) y K1 a K4 pasan a editarla; otro toque, o HOME, vuelve a PLAY. No hay que mantenerlos |
 
 ### Encoders
 
-| Encoder | Normal | Con un botón de página mantenido |
+| Encoder | En PLAY | En la página FX / ENV / LFO / EDIT |
 | --- | --- | --- |
 | **SELECT** | Tonalidad: OFF, C … B | |
-| **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD | con EDIT: forma de onda / ratio FM |
+| **ALGO** | Voicing: CLOSE, OPEN, DROP 2, SPREAD | en EDIT: forma de onda / ratio FM |
 | **PRESET** | Sonido (8) | |
 | **K1** | TEMPO (40 a 240 BPM) | FX: CHORUS · ENV: ATTACK · LFO: VIBRATO · EDIT: CUTOFF |
 | **K2** | RATE: velocidad del rasgueo, división del arpegio (1/4 a 1/32, con tresillos) o patrón (1 a 8) | FX: DELAY · ENV: DECAY · LFO: WOBBLE · EDIT: RESO |
@@ -81,10 +81,20 @@ Hasta 10 voces de polifonía más el bajo.
 
 ### Pantalla
 
-Arriba: el nombre del sonido. En el centro, grande: el **nombre del acorde** (Am7, Cmaj9, Bm7b5…) con sus notas y
-el bajo. Debajo, un **teclado de 3 octavas** con el voicing iluminado. Luego el modo, el rate, la tonalidad, el
-voicing, la octava, el tempo, el hold, el bajo y la **barra del loop**. Abajo, lo que hacen K1 a K4 en la página
-actual.
+Fondo negro, gráficos vectoriales y un color por perilla: **K1 azul, K2 verde, K3 blanco, K4 naranja**. Cada
+gráfico usa el color de la perilla que lo mueve, y abajo hay cuatro diales con esos colores, el valor y su nombre.
+Arriba, la página actual, el tempo, HOLD, el estado del loop y el nombre del sonido.
+
+| Página | Qué se ve |
+| --- | --- |
+| **PLAY** | El **nombre del acorde** en grande (Am7, Cmaj9, Bm7b5…), sus notas y el bajo, un teclado de 3 octavas con el voicing iluminado, modo, tonalidad, voicing, octava, los pasos del arpegio y la barra del loop |
+| **FX** | Onda del chorus, ecos del delay que decaen, anillos de la reverb y la barra del bajo |
+| **ENV** | La envolvente ADSR dibujada, cada tramo del color de su perilla |
+| **LFO** | El vibrato y el wobble animados, un punto que corre a la velocidad del LFO y el nivel |
+| **EDIT** | La curva del filtro con el cutoff, el pico de resonancia, la flecha del env amount y la forma del oscilador |
+
+Es un diseño propio, inspirado en la claridad de las pantallas de sintes como el OP-1; no usa nada de Teenage
+Engineering.
 
 ## Archivos
 

@@ -21,6 +21,31 @@ key 5 up
 key 1 up
 wait 600
 expect notes 0
+# the pages latch: one tap in, one tap (or HOME) out
+tap FX
+wait 60
+expect page 1
+shot fx.png
+tap FX
+wait 30
+expect page 0
+tap ENV
+wait 60
+expect page 2
+shot env.png
+tap HOME
+wait 30
+expect page 0
+tap EDIT
+wait 60
+shot edit.png
+tap EDIT
+tap LFO
+wait 60
+shot lfo.png
+tap LFO
+wait 30
+expect page 0
 # the perform modes, hold, octave
 tap ARP
 wait 30
