@@ -62,6 +62,9 @@ wait 30
 expect page 0
 tap ENV
 wait 60
+expect page 2
+tap ENV
+wait 60
 expect page 14
 shot fenv.png
 tap ENV
@@ -171,12 +174,12 @@ shot setup_clock.png
 tap HOME
 wait 60
 expect page 22
-turn K1 -2
+turn K1 -1
 wait 60
 expect screen 15
 expect backlight 15
 shot setup_panel.png
-turn K1 2
+turn K1 1
 wait 60
 expect backlight 16
 tap HOME
