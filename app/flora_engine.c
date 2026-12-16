@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* FLORA's engine: see flora_engine.h. Built as its own unit at -O2 (fm1.toml o2). */
 #include "flora_engine.h"
-#include <string.h>
+/* no C library headers on the FM-1 for a unit apart: the two the platform links, declared here */
+void *memset(void *d, int c, __SIZE_TYPE__ n);
+void *memcpy(void *d, const void *s, __SIZE_TYPE__ n);
 
 #ifndef FL_POOL                            /* big buffers: the FM-1's RAM pool (fm1-base: section .pool) */
 #if defined(FLORA_TEST)
@@ -222,7 +224,9 @@ int fl_chord_intervals(uint32_t mods, int root_pc, int key, int8_t *iv)
 
 static void cat(char *d, const char *s, int max)
 {
-    int n = (int)strlen(d);
+    int n = 0;
+    while (d[n])
+        n++;
     while (*s && n < max - 1)
         d[n++] = *s++;
     d[n] = 0;
@@ -336,7 +340,7 @@ int fl_voice_chord(const int8_t *iv, int n, int root_pc, int center, int voicing
             }
             if (score < best_score) {
                 best_score = score;
-                memcpy(best, cand, (size_t)np);
+                memcpy(best, cand, (__SIZE_TYPE__)np);
                 nbest = np;
             }
         }
@@ -362,7 +366,7 @@ int fl_voice_chord(const int8_t *iv, int n, int root_pc, int center, int voicing
         break;
     }
     sort_u8(best, nbest);
-    memcpy(out, best, (size_t)nbest);
+    memcpy(out, best, (__SIZE_TYPE__)nbest);
     return nbest;
 }
 
@@ -752,7 +756,7 @@ static void chord_change(int root, uint32_t mods)
     }
     n = fl_chord_intervals(mods, root % 12, fl_params.key, iv);
     nchord = fl_voice_chord(iv, n, root % 12, 62 + 12 * fl_params.octave, fl_params.voicing, last_voiced, nlast, chord);
-    memcpy(last_voiced, chord, (size_t)nchord);
+    memcpy(last_voiced, chord, (__SIZE_TYPE__)nchord);
     nlast = nchord;
     if (fl_params.bass) {
         bass_start(bass_note_of(root));
