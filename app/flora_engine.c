@@ -897,7 +897,7 @@ static void loop_advance(uint32_t m)
         if (loop_n && loop_ev[0].t > 0)    /* a loop that starts in silence: silence */
             loopsrc.root = -1;
     }
-    fl_view.loop_pos = (uint16_t)((uint64_t)loop_t * 1024u / (loop_len ? loop_len : 1u));
+    fl_view.loop_pos = (uint16_t)((float)loop_t * 1024.0f / (float)(loop_len ? loop_len : 1u));   /* (no 64-bit divide on the FM-1) */
 }
 
 /* ---------------------------------------------------------------- events --- */
