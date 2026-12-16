@@ -11,6 +11,14 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.5.0] - 2026-12-16
+
+- **Pantalla de inicio animada**: una flor vectorial que se abre, con los pétalos en los colores de las perillas,
+  y debajo FLORA y la versión. Dura unos 2 segundos; cualquier tecla o botón la salta.
+- **PLAY muestra el teclado del FM-1**: las 8 teclas de acorde como botones con su nombre y su color (DIM, MIN,
+  MAJ, SUS, 6, m7, M7, 9), que se iluminan mientras las pulsas (también por MIDI), y las teclas de fundamental
+  (C#4 a G5), que se iluminan al pulsarlas. Las notas del acorde llevan un punto en su tecla.
+
 ## [0.4.0] - 2026-12-16
 
 - **24 sonidos** (antes 8): SUNSET PAD, TAPE KEYS, LOFI PIANO, WURLY, STRING MACH, BRASS, CHOIR, BELLS, MARIMBA,

@@ -151,6 +151,9 @@ static struct {
     uint32_t enc_t[NE];                  /* the last turn: fast turns step further */
     uint8_t page;                        /* the page on screen (PG_*): a page button enters it, again or HOME leaves */
     int32_t reset;                       /* SAVE's K4: 0..100, a sound back to the factory at 100 */
+    uint8_t splash;                      /* the flower on screen, since splash_t0 */
+    uint32_t splash_t0;
+    uint32_t midi_drawn;                 /* the MIDI chord buttons, as last drawn */
     uint32_t serial;                     /* the engine's chord, as last drawn */
     uint32_t loop_drawn;
     uint8_t redraw;
@@ -720,8 +723,9 @@ static void input(void)
             break;
         }
     }
-    if (keys != ui.keys)
+    if (keys != ui.keys || ui.midi_mods != ui.midi_drawn)
         ui.redraw = 1;
+    ui.midi_drawn = ui.midi_mods;
     ui.keys = keys;
     {
         /* lit: the page's button, what is held, the looper; half lit: what is on (an arp, hold, the click, the
@@ -842,11 +846,9 @@ static void draw_bar(void)
 /* ---- PLAY: the chord ---- */
 static void draw_play(void)
 {
-    static const uint8_t WHITE_PC[7] = {0, 2, 4, 5, 7, 9, 11};
-    static const int8_t BLACK_AFTER[7] = {1, 1, 0, 1, 1, 1, 0};
     const char *name = (const char *)fl_view.name;
     char t[64], n[8];
-    int i, o, w;
+    int i, w;
     cv_begin(240, 144, C_BLACK);
     if (name[0]) {
         if (text_w(&FONT_L, name) <= 232)
@@ -878,52 +880,63 @@ static void draw_play(void)
         else
             text_mid(120, 14, &FONT_XS, "CHORD KEYS F3-C4  +  A ROOT", G_LINE);
     }
-    /* three octaves, C3 .. B5: the chord's notes lit, the bass a mark under its key */
-    for (o = 0; o < 3; o++)
-        for (w = 0; w < 7; w++) {
-            int note = 48 + 12 * o + WHITE_PC[w], x = 4 + (o * 7 + w) * 11, lit = 0;
-            for (i = 0; i < fl_view.nnotes; i++)
-                lit |= fl_view.notes[i] == note;
-            cv_rect(x, 56, 10, 38, lit ? K_WHITE : G_DIM);
+    /* the FM-1's own keys: the eight chord pads (lit while held), then the roots C#4 .. G5 (lit while held), the
+     * chord's notes a dot on their keys */
+    {
+        static const uint16_t PAD_COL[8] = {K_PURPLE, K_BLUE, K_YELLOW, K_GREEN, K_WHITE, RGB(80, 200, 220), K_ORANGE,
+                                            RGB(240, 110, 170)};
+        static const uint8_t WHITE_ROOT[11] = {62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79};   /* D4 .. G5 */
+        uint32_t held = ui.mods | ui.midi_mods;
+        int32_t kx0 = 14, kw = 20, ky = 76, kh = 30;
+        for (i = 0; i < 8; i++) {
+            int32_t x = 4 + i * 29, on = held >> i & 1u;
+            if (on) {
+                cv_rect(x, 52, 27, 18, PAD_COL[i]);
+            } else {
+                cv_rect(x, 52, 27, 18, G_DIM);
+                cv_rect(x, 52, 27, 2, PAD_COL[i]);   /* its colour, a strip */
+            }
+            text_mid(x + 14, 53, &FONT_XS, MOD_NAME[i], on ? C_BLACK : G_TEXT);
         }
-    for (o = 0; o < 3; o++)
-        for (w = 0; w < 7; w++) {
-            int note = 48 + 12 * o + WHITE_PC[w] + 1, x = 4 + (o * 7 + w) * 11 + 7, lit = 0;
-            if (!BLACK_AFTER[w])
+        for (w = 0; w < 11; w++) {         /* the white keys */
+            int note = WHITE_ROOT[w], x = kx0 + w * kw, on = ui.keys >> (note - KEY_NOTE0) & 1u;
+            cv_rect(x, ky, kw - 2, kh, on ? K_WHITE : RGB(84, 84, 94));
+            for (i = 0; i < fl_view.nnotes; i++)
+                if (fl_view.notes[i] == note)
+                    disc(x + kw / 2 - 1, ky + kh - 6, 3, on ? K_BLUE : K_ORANGE);
+        }
+        for (w = -1; w < 11; w++) {        /* the black keys: C#4 at the left edge, then after D, F, G, A, C */
+            int note = w < 0 ? 61 : WHITE_ROOT[w] + 1, pc = note % 12, x, on;
+            if (note > 79 || (pc != 1 && pc != 3 && pc != 6 && pc != 8 && pc != 10))
                 continue;
+            x = kx0 + (w + 1) * kw - 7;
+            on = ui.keys >> (note - KEY_NOTE0) & 1u;
+            cv_rect(x - 2, ky, 16, 20, C_BLACK);
+            cv_rect(x, ky, 12, 18, on ? K_WHITE : RGB(30, 30, 36));
             for (i = 0; i < fl_view.nnotes; i++)
-                lit |= fl_view.notes[i] == note;
-            cv_rect(x - 1, 56, 9, 24, C_BLACK);
-            cv_rect(x, 56, 7, 23, lit ? K_WHITE : G_LINE);
+                if (fl_view.notes[i] == note)
+                    disc(x + 6, ky + 12, 2, on ? K_BLUE : K_ORANGE);
         }
-    if (fl_view.bass_note) {
-        int pc = fl_view.bass_note % 12, x = 4;
-        for (w = 0; w < 7; w++)
-            if (WHITE_PC[w] == pc)
-                x = 4 + w * 11 + 2;
-            else if (WHITE_PC[w] + 1 == pc)
-                x = 4 + w * 11 + 8;
-        cv_rect(x, 97, 6, 3, K_ORANGE);
     }
     /* how it plays: the mode and its rate (K2, green), the key, the voicing, the octave */
     {
-        int32_t x = cv_text(6, 106, &FONT_XS, FL_PERF_NAME[set.p.perf], K_GREEN);
+        int32_t x = cv_text(6, 110, &FONT_XS, FL_PERF_NAME[set.p.perf], K_GREEN);
         rate_text(t);
         if (set.p.perf != FL_PERF_CHORD)
-            x = cv_text(x + 6, 106, &FONT_XS, t, K_GREEN);
-        x = cv_text(x + 12, 106, &FONT_XS, "KEY", G_TEXT);
+            x = cv_text(x + 6, 110, &FONT_XS, t, K_GREEN);
+        x = cv_text(x + 12, 110, &FONT_XS, "KEY", G_TEXT);
         key_text(t);
-        x = cv_text(x + 4, 106, &FONT_XS, t, K_WHITE);
-        x = cv_text(x + 12, 106, &FONT_XS, FL_VOICING_NAME[set.p.voicing], K_WHITE);
+        x = cv_text(x + 4, 110, &FONT_XS, t, K_WHITE);
+        x = cv_text(x + 12, 110, &FONT_XS, FL_VOICING_NAME[set.p.voicing], K_WHITE);
         octave_text(t);
-        x = cv_text(x + 12, 106, &FONT_XS, "OCT", G_TEXT);
-        cv_text(x + 4, 106, &FONT_XS, t, K_WHITE);
+        x = cv_text(x + 12, 110, &FONT_XS, "OCT", G_TEXT);
+        cv_text(x + 4, 110, &FONT_XS, t, K_WHITE);
     }
     /* the steps of an arp or a pattern, and the loop */
     if (set.p.perf >= FL_PERF_UP) {
         uint32_t s = (fl_view.step + 15u) & 15u;   /* (the step just played) */
         for (i = 0; i < 16; i++)
-            cv_rect(6 + i * 14, 126, 10, 4, fl_view.nnotes && (uint32_t)i == s ? K_GREEN : G_DIM);
+            cv_rect(6 + i * 14, 130, 10, 3, fl_view.nnotes && (uint32_t)i == s ? K_GREEN : G_DIM);
     }
     if (fl_view.loop_state) {
         uint32_t st = fl_view.loop_state;
@@ -1650,11 +1663,88 @@ static void draw_page(void)
     }
 }
 
+/* ---- the splash: a flower opening, in lines, its petals in the knobs' colours; FLORA and the version under it.
+ * About two seconds; any key or button ends it (and plays as usual). Drawn in two strips of 120 rows: oy is the
+ * strip's first screen row */
+#define SPLASH_MS 2600u
+static float smooth01(float x)
+{
+    x = fm_clampf(x, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+static void splash_strip(float t, int32_t oy)
+{
+    static const uint16_t DARK[4] = {RGB(16, 34, 70), RGB(14, 56, 30), RGB(52, 52, 58), RGB(70, 32, 10)};
+    const int32_t cx = 120, cy = 92 - oy, n = 8;
+    float open = smooth01((t - 0.15f) / 1.3f), breathe = 1.0f + 0.03f * fm_sin_turns(t * 0.5f) * open;
+    float len = (16.0f + 58.0f * open) * breathe, wid = 6.0f + 12.0f * open;
+    int32_t order, i, k;
+    char v[16] = "v" FLORA_VERSION;
+    cv_begin(240, 120, C_BLACK);
+    {                                    /* the stem and a leaf */
+        int32_t top = cy + (int32_t)(6.0f + 4.0f * open), bot = 168 - oy;
+        line2(cx, top, cx, bot, RGB(40, 120, 70));
+        line2(cx, bot - 26, cx + 22, bot - 40, RGB(40, 120, 70));
+        line2(cx + 22, bot - 40, cx + 6, bot - 22, RGB(40, 120, 70));
+    }
+    for (order = 0; order < n; order++) {   /* the side petals first, the middle ones over them */
+        int32_t j = order / 2, idx = (order & 1) ? n / 2 + j : n / 2 - 1 - j;
+        float rel = (float)idx - (float)(n - 1) * 0.5f;
+        float ang = -0.25f + open * rel * (1.0f / (float)n) + (1.0f - open) * rel * 0.018f;   /* in turns */
+        float dx = fm_sin_turns(ang + 0.25f), dy = fm_sin_turns(ang), px = -dy, py = dx;
+        uint16_t col = KCOL[idx & 3], dark = DARK[idx & 3];
+        int32_t lx = 0, ly = 0, rx = 0, ry = 0;
+        for (k = 0; k <= 20; k++) {      /* filled with discs along it, then its outline */
+            float u = (float)k / 20.0f, w = wid * fm_sin_turns(u * 0.5f) * (1.0f - 0.25f * u);
+            int32_t ax = cx + (int32_t)(dx * u * len), ay = cy + (int32_t)(dy * u * len);
+            disc(ax, ay, (int32_t)w, dark);
+        }
+        for (k = 0; k <= 20; k++) {
+            float u = (float)k / 20.0f, w = wid * fm_sin_turns(u * 0.5f) * (1.0f - 0.25f * u);
+            float ax = (float)cx + dx * u * len, ay = (float)cy + dy * u * len;
+            int32_t nlx = (int32_t)(ax + px * w), nly = (int32_t)(ay + py * w);
+            int32_t nrx = (int32_t)(ax - px * w), nry = (int32_t)(ay - py * w);
+            if (k) {
+                line2(lx, ly, nlx, nly, col);
+                line2(rx, ry, nrx, nry, col);
+            }
+            lx = nlx;
+            ly = nly;
+            rx = nrx;
+            ry = nry;
+        }
+        cv_line(cx, cy, cx + (int32_t)(dx * len * 0.8f), cy + (int32_t)(dy * len * 0.8f), col);   /* its rib */
+    }
+    disc(cx, cy, 3 + (int32_t)(7.0f * open), K_YELLOW);   /* the heart, and its stamens as it opens */
+    if (open > 0.7f)
+        for (i = 0; i < 10; i++) {
+            float a = (float)i / 10.0f + t * 0.05f, r = 12.0f + 6.0f * (open - 0.7f) / 0.3f;
+            disc(cx + (int32_t)(r * fm_sin_turns(a + 0.25f)), cy + (int32_t)(r * fm_sin_turns(a)), 2, K_YELLOW);
+        }
+    if (t > 0.9f) {                      /* the name, then the version */
+        text_mid(120, 176 - oy, &FONT_L, "FLORA", K_WHITE);
+        if (t > 1.2f)
+            text_mid(120, 212 - oy, &FONT_XS, v, G_TEXT);
+    }
+    cv_blit(0, (uint32_t)oy);
+}
+
+static void draw_splash(uint32_t ms)
+{
+    float t = (float)ms * 0.001f;
+    splash_strip(t, 0);
+    splash_strip(t, 120);
+}
+
 void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, C_BLACK);
+    ui.splash = 1;
+    ui.splash_t0 = plat_ms();
     ui.redraw = 1;
-    app_say(APP_NAME, "v" FLORA_VERSION);
+    if (ann_on())
+        app_say(APP_NAME, "v" FLORA_VERSION);
 }
 
 void app_frame(void)
@@ -1663,6 +1753,19 @@ void app_frame(void)
     uint32_t now = plat_ms(), sig;
     input();
     speak();
+    if (ui.splash) {                     /* the flower, till it is done or a hand plays */
+        static uint32_t drawn;
+        if (ui.keys || ui.btn || ui.midi_mods || now - ui.splash_t0 >= SPLASH_MS) {
+            ui.splash = 0;
+            ui.redraw = 1;
+        } else {
+            if (now - drawn >= 33u) {
+                drawn = now;
+                draw_splash(now - ui.splash_t0);
+            }
+            return;
+        }
+    }
     {                                    /* what changed: the settings (a cheap sum) */
         const uint8_t *b = (const uint8_t *)&set.p;
         uint32_t i;
@@ -1727,6 +1830,8 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "page"))      /* the page on screen: 0 PLAY, 1 FX, 2 ENV, 3 LFO, 4 EDIT, 5 ARP, 6 SEQ,
                                           * 7 KEY, 8 GLOBAL, 9 SAVE, 10 CHORUS, 11 DELAY, 12 REVERB, 13 BASS */
         *got = ui.page;
+    else if (!strcmp(what, "splash"))    /* the flower still on screen */
+        *got = ui.splash;
     else if (!strcmp(what, "chotype"))
         *got = set.p.sound[set.p.preset].cho_type;
     else if (!strcmp(what, "dlytype"))

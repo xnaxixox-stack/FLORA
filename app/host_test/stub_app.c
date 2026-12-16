@@ -169,10 +169,18 @@ int main(int argc, char **argv)
     shot_dir = argc > 1 ? argv[1] : 0;   /* screenshots there (host_test/shot.py makes the PNGs) */
     app_init();
     app_ui_init();
+    step(1000);
+    expect("splash", 1);                  /* the flower, opening */
+    shot("splash");
+    step(2000);
+    expect("splash", 0);                  /* done by itself */
+    app_ui_init();
     step(100);
+    expect("splash", 1);
     /* MIN (key 1) + A4 (key 16): A minor, 3 notes, near the middle */
     keys = 1u << 1;
     step(20);
+    expect("splash", 0);                  /* a key ends it */
     keys |= 1u << 16;
     step(50);
     expect("notes", 3);

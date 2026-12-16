@@ -1,6 +1,7 @@
 # FLORA in fm1-base's host simulator: tools/build.py APP --host, then
 #   APP/build/host/flora_host APP/tests/basic.txt APP/build/host
-wait 600
+wait 900
+expect splash 1
 shot boot.png
 # MIN (key 1) held, then A4 (key 16): A minor
 key 1 down

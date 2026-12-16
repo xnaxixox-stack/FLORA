@@ -128,13 +128,15 @@ de E1 a D#2. Hasta 10 voces de polifonía más el bajo.
 
 ### Pantalla
 
+Al encender, una flor vectorial se abre con FLORA y la versión debajo (unos 2 segundos; cualquier tecla la salta).
+
 Fondo negro, gráficos vectoriales y un color por perilla: **K1 azul, K2 verde, K3 blanco, K4 naranja**. Cada
 gráfico usa el color de la perilla que lo mueve, y abajo hay cuatro diales con esos colores, el valor y su nombre.
 Arriba, la página actual, el tempo, HOLD, el estado del loop y el nombre del sonido.
 
 | Página | Qué se ve |
 | --- | --- |
-| **PLAY** | El **nombre del acorde** en grande (Am7, Cmaj9, Bm7b5…), sus notas y el bajo, un teclado de 3 octavas con el voicing iluminado, modo, tonalidad, voicing, octava, los pasos del arpegio y la barra del loop |
+| **PLAY** | El **nombre del acorde** en grande (Am7, Cmaj9, Bm7b5…), sus notas y el bajo; el **teclado del FM-1**: las 8 teclas de acorde como botones de color que se encienden mientras las pulsas, y las teclas de fundamental, que se encienden al pulsarlas (las notas del acorde, un punto en su tecla); modo, tonalidad, voicing, octava, los pasos del arpegio y la barra del loop |
 | **FX** | Onda del chorus, ecos del delay que decaen, anillos de la reverb y la barra del bajo |
 | **ENV** | La envolvente ADSR dibujada, cada tramo del color de su perilla |
 | **LFO** | El vibrato y el wobble animados, un punto que corre a la velocidad del LFO y el nivel |
