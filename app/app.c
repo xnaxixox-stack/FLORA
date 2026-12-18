@@ -294,6 +294,7 @@ static struct {
     uint32_t splash_t0;
     uint32_t midi_drawn;                 /* the MIDI chord buttons, as last drawn */
     uint32_t mon_t, mon_n, mon_clk;      /* MIDI in: the last message's time and count, the last clock tick's */
+    uint32_t mon_notes;                  /* MIDI in: the note-ons come in, any port or channel */
     uint8_t mon_port, mon_st, mon_d1, mon_d2, mon_why;   /* it; why: 0 played, 1 port, 2 channel, 3 not a note, 4 a chord button */
     uint32_t serial;                     /* the engine's chord, as last drawn */
     uint32_t loop_drawn;
@@ -999,6 +1000,8 @@ static void midi_in_poll(void)           /* MIDI in: F3..C4 the chord buttons, t
         ui.mon_d2 = (uint8_t)d2;
         ui.mon_t = plat_ms();
         ui.mon_n++;
+        if ((st & 0xF0u) == 0x90u && d2)
+            ui.mon_notes++;
         ui.mon_why = 0;
         if (set.d.in_port && (set.d.in_port == 2) != (port == PORT_TRS)) {
             ui.mon_why = 1;
@@ -2373,7 +2376,14 @@ static void draw_midi_monitor(int32_t y)
         }
     }
     cv_text(72, y, &FONT_XS, t, K_WHITE);
-    cv_text(8, y + 18, &FONT_XS, WHY[ui.mon_why < 5u ? ui.mon_why : 0u], ui.mon_why ? K_ORANGE : K_GREEN);
+    if (ui.mon_why == 3) {               /* a bend, a CC: and the notes, did any come? */
+        t[0] = 0;
+        text_cat(t, "NOT A NOTE.  NOTES SO FAR: ");
+        int_text((int)(ui.mon_notes > 9999u ? 9999u : ui.mon_notes), n);
+        text_cat(t, n);
+        cv_text(8, y + 18, &FONT_XS, t, K_ORANGE);
+    } else
+        cv_text(8, y + 18, &FONT_XS, WHY[ui.mon_why < 5u ? ui.mon_why : 0u], ui.mon_why ? K_ORANGE : K_GREEN);
 }
 
 /* ---- the FM-1's settings (HOME): four rows, a name and its value, in the knobs' colours ---- */

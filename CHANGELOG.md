@@ -11,6 +11,12 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.6.4] - 2026-12-18
+
+- **Monitor MIDI**: cuando el último mensaje no es una nota (un pitch bend, un CC, la presión del MicroFreak),
+  muestra cuántas notas han llegado desde que se encendió: NOT A NOTE. NOTES SO FAR: N. Si dice 0, no llegan
+  notas (en Ableton: pista MIDI armada, MIDI To el FM-1, teclado de computador activado).
+
 ## [0.6.3] - 2026-12-18
 
 - **Monitor MIDI**: si la nota que llega es un botón de acorde (F3 a C4 en modo SPLIT), lo dice: CHORD BUTTON

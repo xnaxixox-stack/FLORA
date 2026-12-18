@@ -466,6 +466,12 @@ int main(int argc, char **argv)
     midi_push(0x92, 60, 100, PORT_USB, 0);   /* the monitor: another channel's, and why */
     step(60);
     CHECK(ui.mon_why == 2, "monitor why %u", ui.mon_why);
+    {                                     /* a bend: not a note, and the notes counted so far */
+        uint32_t n0 = ui.mon_notes;
+        midi_push(0xE0, 0, 64, PORT_USB, 0);
+        step(60);
+        CHECK(ui.mon_why == 3 && n0 >= 3 && ui.mon_notes == n0, "bend: why %u, notes %u", ui.mon_why, ui.mon_notes);
+    }
     step(1500);
     shot("setup_midi");
     tap(B_HOME);
