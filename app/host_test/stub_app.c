@@ -449,6 +449,11 @@ int main(int argc, char **argv)
     CHECK(!strcmp((const char *)fl_view.name, "Am"), "MIDI on channel 1: '%s'", fl_view.name);
     midi_push(0x80, 69, 0, PORT_USB, 0);
     step(300);
+    midi_push(0x90, 60, 100, PORT_USB, 0);   /* C4 in SPLIT: a chord button, and the monitor says so */
+    step(60);
+    CHECK(ui.mon_why == 4, "monitor: chord button %u", ui.mon_why);
+    midi_push(0x80, 60, 0, PORT_USB, 0);
+    step(300);
     enc[EN_K3] = 1;                       /* IN KEYS: ROOTS, F3..C4 roots too */
     step(60);
     CHECK(set.d.in_keys == 1, "in keys %d", set.d.in_keys);

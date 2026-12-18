@@ -11,6 +11,12 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.6.3] - 2026-12-18
+
+- **Monitor MIDI**: si la nota que llega es un botón de acorde (F3 a C4 en modo SPLIT), lo dice: CHORD BUTTON
+  (F3-C4): SEE IN KEYS. Sola no suena; hay que tocar además una fundamental o pasar IN KEYS a ROOTS.
+- El monitor muestra también el número MIDI de la nota (60 = C4 en FLORA; Ableton y otros DAW la llaman C3).
+
 ## [0.6.2] - 2026-12-18
 
 - **SETUP: MIDI, IN KEYS**: SPLIT (como antes: las notas F3 a C4 que llegan son botones de acorde y solas no

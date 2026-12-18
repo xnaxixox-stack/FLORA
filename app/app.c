@@ -294,7 +294,7 @@ static struct {
     uint32_t splash_t0;
     uint32_t midi_drawn;                 /* the MIDI chord buttons, as last drawn */
     uint32_t mon_t, mon_n, mon_clk;      /* MIDI in: the last message's time and count, the last clock tick's */
-    uint8_t mon_port, mon_st, mon_d1, mon_d2, mon_why;   /* it; why: 0 played, 1 port, 2 channel, 3 not a note */
+    uint8_t mon_port, mon_st, mon_d1, mon_d2, mon_why;   /* it; why: 0 played, 1 port, 2 channel, 3 not a note, 4 a chord button */
     uint32_t serial;                     /* the engine's chord, as last drawn */
     uint32_t loop_drawn;
     uint8_t redraw;
@@ -1018,6 +1018,7 @@ static void midi_in_poll(void)           /* MIDI in: F3..C4 the chord buttons, t
         }
         if (!set.d.in_keys && d1 >= KEY_NOTE0 && d1 < KEY_NOTE0 + MOD_KEYS) {
             uint32_t bit = 1u << (d1 - KEY_NOTE0);
+            ui.mon_why = 4;              /* a chord button: alone, it plays nothing */
             ui.midi_mods = on ? ui.midi_mods | bit : ui.midi_mods & ~bit;
             fl_post(FL_EV_MODS, 0, (uint8_t)(ui.mods | ui.midi_mods));
         } else {
@@ -2338,8 +2339,8 @@ static void draw_scale(void)
 /* ---- MIDI in, as it comes: where from, what, and what FLORA did with it (a cable, a channel, a port) ---- */
 static void draw_midi_monitor(int32_t y)
 {
-    static const char *const WHY[4] = {"PLAYED", "OTHER PORT: SEE IN PORT", "OTHER CHANNEL: SEE IN CH",
-                                       "NOT A NOTE"};
+    static const char *const WHY[5] = {"PLAYED", "OTHER PORT: SEE IN PORT", "OTHER CHANNEL: SEE IN CH",
+                                       "NOT A NOTE", "CHORD BUTTON (F3-C4): SEE IN KEYS"};
     static const char *const PN[3] = {"USB", "BLUETOOTH", "JACK"};
     uint32_t now = plat_ms();
     char t[40], n[8];
@@ -2361,7 +2362,9 @@ static void draw_midi_monitor(int32_t y)
     if ((ui.mon_st & 0xF0u) == 0x90u || (ui.mon_st & 0xF0u) == 0x80u) {
         note_text(ui.mon_d1, n);
         text_cat(t, n);
-        text_cat(t, (ui.mon_st & 0xF0u) == 0x90u && ui.mon_d2 ? " ON" : " OFF");
+        text_cat(t, (ui.mon_st & 0xF0u) == 0x90u && ui.mon_d2 ? " ON " : " OFF ");
+        int_text(ui.mon_d1, n);          /* the number too: DAWs name 60 C3 or C4 */
+        text_cat(t, n);
     } else {
         text_cat(t, (ui.mon_st & 0xF0u) == 0xB0u ? "CC " : (ui.mon_st & 0xF0u) == 0xE0u ? "BEND" : "MSG ");
         if ((ui.mon_st & 0xF0u) == 0xB0u) {
@@ -2370,7 +2373,7 @@ static void draw_midi_monitor(int32_t y)
         }
     }
     cv_text(72, y, &FONT_XS, t, K_WHITE);
-    cv_text(8, y + 18, &FONT_XS, WHY[ui.mon_why & 3u], ui.mon_why ? K_ORANGE : K_GREEN);
+    cv_text(8, y + 18, &FONT_XS, WHY[ui.mon_why < 5u ? ui.mon_why : 0u], ui.mon_why ? K_ORANGE : K_GREEN);
 }
 
 /* ---- the FM-1's settings (HOME): four rows, a name and its value, in the knobs' colours ---- */

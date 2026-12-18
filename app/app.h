@@ -5,7 +5,7 @@
 #include "plat.h"
 
 #define APP_NAME "FLORA"
-#define FLORA_VERSION "0.6.2"              /* shown at start and on GLOBAL; CHANGELOG.md; a new one: a release */
+#define FLORA_VERSION "0.6.3"              /* shown at start and on GLOBAL; CHANGELOG.md; a new one: a release */
 #define APP_SPLASH_RGB RGB(214, 120, 200)
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_DIM_LEVELS                   /* plat_dim_ns: PANEL's dim lights at eight levels */

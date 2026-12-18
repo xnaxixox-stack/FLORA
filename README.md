@@ -34,7 +34,8 @@ comunidad para firmwares del FM-1 (pantalla, teclas, LEDs, audio, MIDI, guardado
   fundamentales. Así puedes tocarlo desde un teclado externo. El canal y el puerto se eligen en **SETUP: MIDI**.
   Con **IN KEYS: ROOTS** todas las notas que llegan son fundamentales (cada tecla del teclado externo toca un
   acorde, también F3 a C4). La página MIDI muestra el último mensaje que llegó (puerto, canal, nota) y por qué
-  se ignoró si no sonó; en la barra se enciende un punto verde «MIDI» cuando llega algo.
+  se ignoró si no sonó (otro puerto, otro canal, no es una nota, o es un botón de acorde). Ojo: FLORA llama
+  C4 a la nota 60, que en Ableton se llama C3, así que F3 a C4 aquí es F2 a C3 en Ableton. En la barra se enciende un punto verde «MIDI» cuando llega algo.
 * Para conectar otro sintetizador (por ejemplo un MicroFreak): su **MIDI OUT** va a la entrada **TRS** del FM-1.
   Si el otro equipo tiene salida TRS de 3,5 mm, el cable debe ser del mismo tipo (A o B) que el FM-1 espera; si
   tiene DIN de 5 pines, hace falta un adaptador DIN → TRS del tipo correcto. Por USB no funciona aparato con
