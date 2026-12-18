@@ -11,6 +11,16 @@ Cómo se numera (MAYOR.MENOR.PARCHE):
 
 Los sonidos y ajustes guardados se conservan al pasar de una versión a otra.
 
+## [0.6.2] - 2026-12-18
+
+- **SETUP: MIDI, IN KEYS**: SPLIT (como antes: las notas F3 a C4 que llegan son botones de acorde y solas no
+  suenan) o **ROOTS** (todas las notas son fundamentales y cada una toca un acorde), para tocar FLORA desde otro
+  teclado o sintetizador sin que la octava de F3 a C4 quede muda.
+- **Monitor MIDI** en la página MIDI: el último mensaje que entró (USB, BLUETOOTH o JACK, canal, nota o CC) y, si
+  no sonó, por qué (otro puerto, otro canal, no es una nota). Antes de recibir nada dice NOTHING YET. Muestra
+  CLOCK cuando llega reloj. En la barra, un punto verde «MIDI» se enciende con cada mensaje.
+- **OUT CHANNEL** pasa a K4 de MIDI y **THRU** a K3 de SYSTEM (la versión sigue en GLOBAL y al encender).
+
 ## [0.6.1] - 2026-12-16
 
 - **SETUP: PANEL**: el brillo de pantalla va de 50 % a 100 % (antes bajaba a 25 %). Por debajo de la mitad, el

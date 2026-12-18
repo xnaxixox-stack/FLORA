@@ -449,14 +449,18 @@ int main(int argc, char **argv)
     CHECK(!strcmp((const char *)fl_view.name, "Am"), "MIDI on channel 1: '%s'", fl_view.name);
     midi_push(0x80, 69, 0, PORT_USB, 0);
     step(300);
-    enc[EN_K4] = 1;                       /* THRU: the jack's on to USB */
+    enc[EN_K3] = 1;                       /* IN KEYS: ROOTS, F3..C4 roots too */
     step(60);
-    {
-        uint32_t n0 = midi_out_n;
-        midi_push(0xB0, 1, 64, PORT_TRS, 0);
-        step(30);
-        CHECK(midi_out_n == n0 + 1, "thru: %u sent", midi_out_n - n0);
-    }
+    CHECK(set.d.in_keys == 1, "in keys %d", set.d.in_keys);
+    midi_push(0x90, 57, 100, PORT_TRS, 0);   /* A3 from the jack: a chord, not a chord button */
+    step(60);
+    CHECK(!strcmp((const char *)fl_view.name, "Am"), "ROOTS A3: '%s'", fl_view.name);
+    CHECK(ui.mon_port == PORT_TRS && ui.mon_why == 0 && ui.mon_d1 == 57, "monitor %u %u %u", ui.mon_port, ui.mon_why, ui.mon_d1);
+    midi_push(0x80, 57, 0, PORT_TRS, 0);
+    step(300);
+    midi_push(0x92, 60, 100, PORT_USB, 0);   /* the monitor: another channel's, and why */
+    step(60);
+    CHECK(ui.mon_why == 2, "monitor why %u", ui.mon_why);
     step(1500);
     shot("setup_midi");
     tap(B_HOME);
@@ -579,6 +583,14 @@ int main(int argc, char **argv)
             step(6);
         }
         CHECK(ui.reset == 0, "reset back to %d", ui.reset);
+    }
+    enc[EN_K3] = 1;                       /* THRU: the jack's on to USB */
+    step(60);
+    {
+        uint32_t n0 = midi_out_n;
+        midi_push(0xB0, 1, 64, PORT_TRS, 0);
+        step(30);
+        CHECK(midi_out_n == n0 + 1, "thru: %u sent", midi_out_n - n0);
     }
     step(1500);
     shot("setup_system");

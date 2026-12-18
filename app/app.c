@@ -30,7 +30,9 @@ typedef struct {
     uint8_t chord_led;                   /* the chord keys' light: 0 off, 1 dim, 2 bright */
     uint8_t note_led;                    /* the root keys': 0 off, 1 the C, 2 the key's scale, 3 all */
     uint8_t glow;                        /* the dim lights, 1..8 */
-    uint8_t rsv[6];
+    uint8_t in_keys;                     /* MIDI in notes: 0 SPLIT (F3..C4 the chord buttons, the rest roots), 1 ROOTS
+                                          * (every note a root: a keyboard plays FLORA's chords from any key) */
+    uint8_t rsv[5];
 } fm1_setup_t;
 typedef struct {
     uint32_t magic;
@@ -75,17 +77,17 @@ static const char *const KNOB_NAME[NPG][4] = {
     {"ENGINE", "WAVE", "SUB", "NOISE"},
     {"RANGE", "ACCENT", "HUMANIZE", "STRUM"},
     {"MODE", "AUTO 7TH", "BASS OCT", "TRANSP"},
-    {"IN CH", "IN PORT", "OUT CH", "THRU"},
+    {"IN CH", "IN PORT", "IN KEYS", "OUT CH"},
     {"SOURCE", "CLK OUT", "START", "TEMPO"},
     {"SCREEN", "CHORDS", "NOTES", "GLOW"},
-    {"TRANSP", "TUNE", "", "RESET"},
+    {"TRANSP", "TUNE", "THRU", "RESET"},
 };
 /* the settings pages' rows, longer */
 static const char *const ROW_NAME[4][4] = {
-    {"IN CHANNEL", "IN PORT", "OUT CHANNEL", "THRU  JACK > USB"},
+    {"IN CHANNEL", "IN PORT", "IN KEYS", "OUT CHANNEL"},
     {"TEMPO FROM", "CLOCK OUT  USB", "START / STOP", "TEMPO"},
     {"SCREEN", "CHORD KEYS LIGHT", "NOTE KEYS LIGHT", "DIM LIGHTS"},
-    {"TRANSPOSE", "TUNE", "VERSION", "RESET ALL  (TURN)"},
+    {"TRANSPOSE", "TUNE", "THRU  JACK > USB", "RESET ALL  (TURN)"},
 };
 static const char *const LFO_AB[FL_NLFO] = {"SINE", "TRI", "SAW+", "SAW-", "SQR", "S&H", "SMTH"};
 static const char *const SCALE_AB[FL_NSCALE] = {"MAJ", "DOR", "PHR", "LYD", "MIX", "MIN", "LOC"};
@@ -95,6 +97,7 @@ static const char *const VA_W[3] = {"SAW", "SQUARE", "SAW+SQR"};
 static const char *const FM_W[8] = {"1:1", "1:2", "1:3.5", "1:0.5", "1:7", "1:1.41", "1:3", "1:14"};
 static const char *const ORG_W[2] = {"4 BARS", "5 BARS"};
 static const char *const OFF_ON[2] = {"OFF", "ON"};
+static const char *const IN_KEYS[2] = {"SPLIT", "ROOTS"};
 static const char *const PORT_NAME[3] = {"ANY", "USB", "JACK"};
 static const char *const SRC_NAME[4] = {"OWN", "USB", "JACK", "ANY"};
 static const char *const LED3[3] = {"OFF", "LOW", "HIGH"};
@@ -187,7 +190,7 @@ static int dev_valid(const fm1_setup_t *d)
 {
     return d->in_ch <= 16 && d->in_port <= 2 && d->thru <= 1 && d->clk_src <= 3 && d->clk_out <= 1 &&
            d->transport <= 1 && d->backlight >= 4 && d->backlight <= 16 && d->chord_led <= 2 && d->note_led <= 3 &&
-           d->glow >= 1 && d->glow <= 8;
+           d->glow >= 1 && d->glow <= 8 && d->in_keys <= 1;
 }
 
 static void settings_defaults(void)
@@ -290,6 +293,8 @@ static struct {
     uint8_t splash;                      /* the flower on screen, since splash_t0 */
     uint32_t splash_t0;
     uint32_t midi_drawn;                 /* the MIDI chord buttons, as last drawn */
+    uint32_t mon_t, mon_n, mon_clk;      /* MIDI in: the last message's time and count, the last clock tick's */
+    uint8_t mon_port, mon_st, mon_d1, mon_d2, mon_why;   /* it; why: 0 played, 1 port, 2 channel, 3 not a note */
     uint32_t serial;                     /* the engine's chord, as last drawn */
     uint32_t loop_drawn;
     uint8_t redraw;
@@ -666,12 +671,15 @@ static float knob_get(int pg, int k, char *t)
         text_cat(t, PORT_NAME[set.d.in_port]);
         return (float)set.d.in_port / 2.0f;
     case PG_MIDI * 4 + 2:
+        text_cat(t, IN_KEYS[set.d.in_keys]);
+        return (float)set.d.in_keys;
+    case PG_MIDI * 4 + 3:
         if (set.p.midi_out)
             int_text(set.p.midi_ch + 1, t);
         else
             text_cat(t, "OFF");
         return set.p.midi_out ? (float)(set.p.midi_ch + 1) / 16.0f : 0.0f;
-    case PG_MIDI * 4 + 3:
+    case PG_SYS * 4 + 2:
         text_cat(t, OFF_ON[set.d.thru]);
         return (float)set.d.thru;
     case PG_CLOCK * 4 + 0:
@@ -874,7 +882,12 @@ static void knob_turn(int page, int k, int32_t d, int32_t det)
     case PG_MIDI * 4 + 1:
         set.d.in_port = (uint8_t)clamp(set.d.in_port + one, 0, 2);
         break;
-    case PG_MIDI * 4 + 2: {              /* OFF, then the channels: the notes off on the old one first */
+    case PG_MIDI * 4 + 2:
+        set.d.in_keys = d > 0;
+        ui.midi_mods = 0;                /* (chord buttons held by MIDI: let go) */
+        fl_post(FL_EV_PANIC, 0, 0);
+        break;
+    case PG_MIDI * 4 + 3: {              /* OFF, then the channels: the notes off on the old one first */
         int32_t c = clamp((set.p.midi_out ? set.p.midi_ch + 1 : 0) + one, 0, 16);
         fl_post(FL_EV_PANIC, 0, 0);
         set.p.midi_out = c > 0;
@@ -882,7 +895,7 @@ static void knob_turn(int page, int k, int32_t d, int32_t det)
             set.p.midi_ch = (uint8_t)(c - 1);
         break;
     }
-    case PG_MIDI * 4 + 3:
+    case PG_SYS * 4 + 2:
         set.d.thru = d > 0;
         break;
     case PG_CLOCK * 4 + 0:
@@ -975,20 +988,35 @@ static void midi_in_poll(void)           /* MIDI in: F3..C4 the chord buttons, t
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24, to;
         int on, off;
         if (st >= 0xF8u) {
+            if (st == 0xF8u)
+                ui.mon_clk = plat_ms();
             clock_in(st, port);
             continue;
         }
-        if (set.d.in_port && (set.d.in_port == 2) != (port == PORT_TRS))
+        ui.mon_port = (uint8_t)port;     /* for the MIDI page: what came in last, and what FLORA did with it */
+        ui.mon_st = (uint8_t)st;
+        ui.mon_d1 = (uint8_t)d1;
+        ui.mon_d2 = (uint8_t)d2;
+        ui.mon_t = plat_ms();
+        ui.mon_n++;
+        ui.mon_why = 0;
+        if (set.d.in_port && (set.d.in_port == 2) != (port == PORT_TRS)) {
+            ui.mon_why = 1;
             continue;                    /* not from the port chosen */
+        }
         if (set.d.thru && st < 0xF0u && (to = TO_USB & ~plat_midi_in_from()) != 0)
             plat_midi_send(pkt, to);     /* the jack's (or Bluetooth's) on to the computer */
-        if (set.d.in_ch && (st & 15u) != set.d.in_ch - 1u)
+        if (set.d.in_ch && (st & 15u) != set.d.in_ch - 1u) {
+            ui.mon_why = 2;
             continue;
+        }
         on = (st & 0xF0u) == 0x90u && d2;
         off = (st & 0xF0u) == 0x80u || ((st & 0xF0u) == 0x90u && !d2);
-        if (!on && !off)
+        if (!on && !off) {
+            ui.mon_why = 3;
             continue;
-        if (d1 >= KEY_NOTE0 && d1 < KEY_NOTE0 + MOD_KEYS) {
+        }
+        if (!set.d.in_keys && d1 >= KEY_NOTE0 && d1 < KEY_NOTE0 + MOD_KEYS) {
             uint32_t bit = 1u << (d1 - KEY_NOTE0);
             ui.midi_mods = on ? ui.midi_mods | bit : ui.midi_mods & ~bit;
             fl_post(FL_EV_MODS, 0, (uint8_t)(ui.mods | ui.midi_mods));
@@ -1301,6 +1329,8 @@ static void draw_bar(void)
         x = cv_text(x + 3, 4, &FONT_XS, ext_tempo() ? "EXT" : "BPM", ext_tempo() ? K_YELLOW : G_TEXT);
         if (set.p.hold)
             x = cv_text(x + 8, 4, &FONT_XS, "HOLD", K_WHITE);
+        if (ui.mon_n && now - ui.mon_t < 250u)   /* MIDI in: a green dot as it comes */
+            x = cv_text(x + 8, 4, &FONT_XS, "MIDI", K_GREEN);
         if (fl_view.loop_state)          /* the loop: red while it records, green while it plays */
             disc(x + 12, 12, 4, fl_view.loop_state == 1 ? G_RED : fl_view.loop_state == 2 ? K_GREEN : G_LINE);
         if (x + 8 <= 236 - text_w(&FONT_XS, p))   /* the sound's name, where there is room */
@@ -2305,6 +2335,44 @@ static void draw_scale(void)
     cv_blit(0, 24);
 }
 
+/* ---- MIDI in, as it comes: where from, what, and what FLORA did with it (a cable, a channel, a port) ---- */
+static void draw_midi_monitor(int32_t y)
+{
+    static const char *const WHY[4] = {"PLAYED", "OTHER PORT: SEE IN PORT", "OTHER CHANNEL: SEE IN CH",
+                                       "NOT A NOTE"};
+    static const char *const PN[3] = {"USB", "BLUETOOTH", "JACK"};
+    uint32_t now = plat_ms();
+    char t[40], n[8];
+    cv_text(8, y, &FONT_XS, "MIDI IN", G_TEXT);
+    if (ui.mon_clk && now - ui.mon_clk < 1000u)
+        cv_text(232 - text_w(&FONT_XS, "CLOCK"), y, &FONT_XS, "CLOCK", K_YELLOW);
+    if (!ui.mon_n) {
+        cv_text(70, y, &FONT_XS, "NOTHING YET", G_LINE);
+        cv_text(8, y + 18, &FONT_XS, "JACK: TRY A TYPE A OR TYPE B CABLE", G_LINE);
+        return;
+    }
+    disc(62, y + 8, 4, now - ui.mon_t < 250u ? K_GREEN : G_LINE);   /* lit as it comes */
+    t[0] = 0;
+    text_cat(t, PN[ui.mon_port < 3 ? ui.mon_port : 0]);
+    text_cat(t, "  CH ");
+    int_text((ui.mon_st & 15u) + 1, n);
+    text_cat(t, n);
+    text_cat(t, "  ");
+    if ((ui.mon_st & 0xF0u) == 0x90u || (ui.mon_st & 0xF0u) == 0x80u) {
+        note_text(ui.mon_d1, n);
+        text_cat(t, n);
+        text_cat(t, (ui.mon_st & 0xF0u) == 0x90u && ui.mon_d2 ? " ON" : " OFF");
+    } else {
+        text_cat(t, (ui.mon_st & 0xF0u) == 0xB0u ? "CC " : (ui.mon_st & 0xF0u) == 0xE0u ? "BEND" : "MSG ");
+        if ((ui.mon_st & 0xF0u) == 0xB0u) {
+            int_text(ui.mon_d1, n);
+            text_cat(t, n);
+        }
+    }
+    cv_text(72, y, &FONT_XS, t, K_WHITE);
+    cv_text(8, y + 18, &FONT_XS, WHY[ui.mon_why & 3u], ui.mon_why ? K_ORANGE : K_GREEN);
+}
+
 /* ---- the FM-1's settings (HOME): four rows, a name and its value, in the knobs' colours ---- */
 static void draw_setup(void)
 {
@@ -2317,9 +2385,12 @@ static void draw_setup(void)
         const char *name = ROW_NAME[pi][k];
         if (ui.page == PG_CLOCK && k == 3 && ext_tempo())
             name = "TEMPO  FROM CLOCK IN";
-        if (ui.page == PG_SYS && k == 2) {
-            t[0] = 0;
-            text_cat(t, FLORA_VERSION);
+        if (ui.page == PG_MIDI) {        /* MIDI: smaller rows, the monitor under them */
+            y = k * 26;
+            cv_text(8, y + 4, &FONT_XS, name, KCOL[k]);
+            cv_text(232 - text_w(&FONT_B, t), y + 4, &FONT_B, t, K_WHITE);
+            cv_rect(0, y + 25, 240, 1, G_DIM);
+            continue;
         }
         cv_text(8, y + 10, &FONT_XS, name, KCOL[k]);
         cv_text(232 - text_w(&FONT_L, t), y + 1, &FONT_L, t, v < 0.0f ? G_TEXT : K_WHITE);
@@ -2330,6 +2401,8 @@ static void draw_setup(void)
         if (k < 3)
             cv_rect(0, y + 35, 240, 1, G_DIM);
     }
+    if (ui.page == PG_MIDI)
+        draw_midi_monitor(106);
     cv_blit(0, 24);
 }
 
@@ -2521,6 +2594,21 @@ void app_frame(void)
     if (ui.msg_until && now >= ui.msg_until) {
         ui.msg_until = 0;
         ui.redraw = 1;
+    }
+    {                                    /* MIDI in: the bar's dot, the MIDI page's monitor */
+        static uint32_t mon_seen, clk_lit;
+        uint8_t dot = ui.mon_n && now - ui.mon_t < 250u;
+        uint8_t clk = ui.mon_clk && now - ui.mon_clk < 1000u;
+        static uint8_t dot_was;
+        if (ui.mon_n != mon_seen || dot != dot_was || clk != clk_lit) {
+            mon_seen = ui.mon_n;
+            dot_was = dot;
+            clk_lit = clk;
+            if (ui.page == PG_MIDI)
+                ui.redraw = 1;
+            else if (!ui.redraw && !ui.msg_until)
+                draw_bar();
+        }
     }
     if (ui.redraw || ui.msg_until != last_msg) {   /* everything */
         ui.redraw = 0;

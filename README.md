@@ -32,6 +32,13 @@ comunidad para firmwares del FM-1 (pantalla, teclas, LEDs, audio, MIDI, guardado
   antes de aplicar lo que sueltas.
 * El **MIDI de entrada** (USB o TRS) funciona igual: las notas F3 a C4 son botones de acorde y el resto son
   fundamentales. Así puedes tocarlo desde un teclado externo. El canal y el puerto se eligen en **SETUP: MIDI**.
+  Con **IN KEYS: ROOTS** todas las notas que llegan son fundamentales (cada tecla del teclado externo toca un
+  acorde, también F3 a C4). La página MIDI muestra el último mensaje que llegó (puerto, canal, nota) y por qué
+  se ignoró si no sonó; en la barra se enciende un punto verde «MIDI» cuando llega algo.
+* Para conectar otro sintetizador (por ejemplo un MicroFreak): su **MIDI OUT** va a la entrada **TRS** del FM-1.
+  Si el otro equipo tiene salida TRS de 3,5 mm, el cable debe ser del mismo tipo (A o B) que el FM-1 espera; si
+  tiene DIN de 5 pines, hace falta un adaptador DIN → TRS del tipo correcto. Por USB no funciona aparato con
+  aparato: los dos son dispositivos USB y ninguno es host.
 
 ### Luces de las teclas
 
@@ -92,10 +99,10 @@ demás.
 
 | Página | K1 | K2 | K3 | K4 |
 | --- | --- | --- | --- | --- |
-| **MIDI** | IN CHANNEL: ANY o 1 a 16 | IN PORT: ANY, USB, JACK (TRS) | OUT CHANNEL: OFF o 1 a 16 (el bajo sale por el siguiente) | THRU: lo que entra por el jack sale por USB |
+| **MIDI** | IN CHANNEL: ANY o 1 a 16 | IN PORT: ANY, USB, JACK (TRS) | IN KEYS: SPLIT (F3 a C4 botones de acorde) o ROOTS (todas fundamentales) | OUT CHANNEL: OFF o 1 a 16 (el bajo sale por el siguiente) |
 | **CLOCK** | TEMPO FROM: OWN (el propio), USB, JACK o ANY (MIDI clock de entrada) | CLOCK OUT: MIDI clock por USB (24 por negra) | START / STOP: con el clock; de salida, el PLAY del loop manda Start y Stop; de entrada, Start reinicia el loop y el arpegio desde el principio, Stop lo para, Continue lo sigue | TEMPO |
 | **PANEL** | SCREEN: brillo de la pantalla, 50 % a 100 % | CHORD KEYS: luz de las teclas de acorde, OFF, LOW, HIGH | NOTE KEYS: luz de las fundamentales, OFF, C, SCALE, ALL | DIM LIGHTS: brillo de lo tenue, 1 a 8 |
-| **SYSTEM** | TRANSPOSE: −12 a +12 semitonos | TUNE: −50 a +50 cents | (la versión) | RESET ALL: girar hasta el final vuelve todo a fábrica (SAVE lo guarda) |
+| **SYSTEM** | TRANSPOSE: −12 a +12 semitonos | TUNE: −50 a +50 cents | THRU: lo que entra por el jack sale por USB | RESET ALL: girar hasta el final vuelve todo a fábrica (SAVE lo guarda) |
 
 Con un clock de entrada, la barra de arriba dice **EXT** y el tempo que llega; si el clock se detiene más de un
 segundo, FLORA vuelve a su propio tempo. El clock de entrada sigue el tempo (promedio de los ticks) y se alinea en
@@ -294,7 +301,7 @@ Sin `SKIP_SIM=1`, el script además compila FLORA en el simulador de fm1-base y 
   efectos y el LFO al máximo en los 4 motores (sin NaN ni saturación), los modos de escala, AUTO 7TH, TRANSPOSE,
   BASS OCT, el tempo externo con Start y Stop, y escribe `flora_demo.wav`.
 * `test_app`: compila `app.c` contra una plataforma simulada y comprueba las teclas (Am a Am7), el modo tonalidad,
-  ARP, HOLD, la octava, todas las páginas y sus toques, el filtro de canal MIDI, el THRU, el clock de entrada (120
+  ARP, HOLD, la octava, todas las páginas y sus toques, el filtro de canal MIDI, IN KEYS: ROOTS, el monitor MIDI, el THRU, el clock de entrada (120
   BPM) y de salida (24 por negra), las luces de las teclas, el brillo de pantalla, el looper desde el panel, SAVE,
   la recuperación tras reiniciar y la carga de guardados de 0.1 a 0.5.
 
